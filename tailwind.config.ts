@@ -39,10 +39,15 @@ const config: Config = {
           "0%": { transform: "translateY(0) scale(1)", opacity: "1" },
           "100%": { transform: "translateY(-80px) scale(1.6)", opacity: "0" },
         },
+        valuePop: {
+          "0%": { transform: "scale(1.14)", opacity: "0.55" },
+          "100%": { transform: "scale(1)", opacity: "1" },
+        },
       },
       animation: {
         pop: "pop 0.3s ease-out",
         floatUp: "floatUp 0.9s ease-out forwards",
+        valuePop: "valuePop 0.4s ease-out",
       },
     },
   },

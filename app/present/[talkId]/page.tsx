@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Area,
   AreaChart,
-  CartesianGrid,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -49,9 +49,11 @@ export default function PresenterView({
   const [data, setData] = useState<TimelineResp | null>(null);
   const [ending, setEnding] = useState(false);
   const [demo, setDemo] = useState(false);
+  const [meta, setMeta] = useState<{ title: string; speaker: string } | null>(null);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const demoTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  // Poll the recent-window timeline (access pattern 4).
+  // Poll the recent-window timeline (access pattern 4). [data/polling — unchanged]
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -74,6 +76,28 @@ export default function PresenterView({
       clearTimeout(timer);
     };
   }, [talkId]);
+
+  // One-time fetch of talk meta — display only (title in header). Not polled.
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/talks/${talkId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.talk) {
+          setMeta({ title: d.talk.title, speaker: d.talk.speaker });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [talkId]);
+
+  // Cosmetic 1s clock for the elapsed-time readout (not data polling).
+  useEffect(() => {
+    const id = setInterval(() => setClockNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const stopDemo = useCallback(() => {
     demoTimers.current.forEach(clearTimeout);
@@ -119,30 +143,46 @@ export default function PresenterView({
   const stats = useMemo(() => computeStats(data), [data]);
   const ended = data?.talk.status === "ended";
 
+  // Elapsed clock (derived from existing polled startedAt/endedAt).
+  const startedAt = data?.talk.startedAt;
+  const elapsedMs = startedAt
+    ? (ended && data?.talk.endedAt ? data.talk.endedAt : clockNow) - startedAt
+    : 0;
+  const leadingLabel = chart.length ? (chart[chart.length - 1].label as string) : null;
+
   return (
-    <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-lg bg-gradient-to-br from-mindblown to-fire">
+    <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
+      {/* ── Header ──────────────────────────────────────────────────────── */}
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-mindblown to-fire text-xl">
             💓
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold">Presenter</h1>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2.5">
               {ended ? (
-                <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs">
-                  ended
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                  Ended
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-agree/15 px-2 py-0.5 text-xs font-medium text-agree">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-agree" />
-                  live
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-lost/15 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-lost">
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lost opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-lost" />
+                  </span>
+                  Live
                 </span>
               )}
+              <span className="font-mono text-sm tabular-nums text-muted">
+                {formatClock(elapsedMs)}
+              </span>
             </div>
-            <p className="text-xs text-muted">
-              polling every {POLL_MS / 1000}s · {LIVE_WINDOW_SEC}s window
-            </p>
+            <h1 className="truncate text-lg font-bold leading-tight sm:text-xl">
+              {meta?.title || "Live talk"}
+            </h1>
+            {meta?.speaker ? (
+              <p className="truncate text-xs text-muted">{meta.speaker}</p>
+            ) : null}
           </div>
         </div>
 
@@ -150,8 +190,10 @@ export default function PresenterView({
           {!ended && (
             <button
               onClick={demo ? stopDemo : startDemo}
-              className={`btn ${
-                demo ? "bg-mindblown text-white" : "btn-ghost"
+              className={`btn text-sm ${
+                demo
+                  ? "bg-mindblown text-white"
+                  : "border border-white/15 text-muted hover:bg-white/5 hover:text-white"
               }`}
             >
               {demo ? "● Simulating…" : "▶ Demo mode"}
@@ -160,86 +202,121 @@ export default function PresenterView({
           {ended ? (
             <button
               onClick={() => router.push(`/present/${talkId}/recap`)}
-              className="btn-primary"
+              className="btn-primary text-sm"
             >
               View recap →
             </button>
           ) : (
-            <button onClick={endTalk} disabled={ending} className="btn-primary">
+            <button
+              onClick={endTalk}
+              disabled={ending}
+              className="btn border border-white/15 px-3 text-sm text-muted hover:border-lost/50 hover:text-lost"
+            >
               {ending ? "Ending…" : "End talk"}
             </button>
           )}
         </div>
       </header>
 
-      {/* Readouts */}
-      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Total reactions" value={stats.total} accent="#ffffff" />
-        <Stat
-          label="Energy / min"
+      {/* ── Readouts ───────────────────────────────────────────────────── */}
+      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        <StatCard
+          label="Energy"
           value={stats.energyPerMin}
-          accent="#f97316"
-          hint="recent pace"
+          unit="/min"
+          accent="#22c55e"
+          hint={`${stats.total} total reactions`}
         />
-        <Stat
+        <StatCard
           label="Friction"
           value={`${stats.frictionPct}%`}
           accent={stats.frictionPct >= 25 ? "#ef4444" : "#eab308"}
           hint="confused + lost (recent)"
         />
-        <Stat
+        <StatCard
           label="Top reaction"
           value={stats.topEmoji}
           accent={stats.topColor}
           hint={stats.topLabel}
+          big
         />
       </div>
 
-      {/* Engagement arc */}
+      {/* ── Engagement arc (hero) ──────────────────────────────────────── */}
       <section className="card mt-4 p-4 sm:p-5">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="font-semibold">Engagement arc</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-muted">
+            Engagement arc
+          </h2>
           <Legend />
         </div>
-        <div className="h-[340px] w-full">
+        {/* Definite height (vh) so Recharts' ResponsiveContainer can measure it;
+            sized so the chart is the clear hero on a laptop. */}
+        <div className="h-[58vh] max-h-[640px] min-h-[320px] w-full">
           {chart.length === 0 ? (
             <EmptyChart demo={demo} onDemo={startDemo} />
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chart} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
+              <AreaChart
+                data={chart}
+                margin={{ top: 10, right: 12, left: 0, bottom: 0 }}
+              >
                 <defs>
                   {REACTION_TYPES.map((t) => (
                     <linearGradient id={`g-${t}`} key={t} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={REACTION_META[t].color} stopOpacity={0.7} />
-                      <stop offset="100%" stopColor={REACTION_META[t].color} stopOpacity={0.05} />
+                      <stop offset="0%" stopColor={REACTION_META[t].color} stopOpacity={0.85} />
+                      <stop offset="100%" stopColor={REACTION_META[t].color} stopOpacity={0.12} />
                     </linearGradient>
                   ))}
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#ffffff12" />
                 <XAxis
                   dataKey="label"
+                  axisLine={false}
+                  tickLine={false}
+                  tickMargin={8}
+                  minTickGap={28}
                   tick={{ fill: "#8b8ba7", fontSize: 11 }}
-                  stroke="#ffffff20"
                 />
-                <YAxis tick={{ fill: "#8b8ba7", fontSize: 11 }} stroke="#ffffff20" allowDecimals={false} />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  width={38}
+                  allowDecimals={false}
+                  tick={{ fill: "#6b6b85", fontSize: 10 }}
+                />
                 <Tooltip
+                  cursor={{ stroke: "#ffffff30", strokeWidth: 1 }}
                   contentStyle={{
-                    background: "#14141c",
+                    background: "rgba(20,20,28,0.95)",
                     border: "1px solid #ffffff20",
                     borderRadius: 12,
                     fontSize: 12,
+                    backdropFilter: "blur(8px)",
                   }}
-                  labelStyle={{ color: "#8b8ba7" }}
+                  labelStyle={{ color: "#8b8ba7", marginBottom: 4 }}
+                  itemStyle={{ padding: "1px 0" }}
                 />
+                {leadingLabel && !ended && (
+                  <ReferenceLine
+                    x={leadingLabel}
+                    stroke="#ffffff66"
+                    strokeDasharray="3 3"
+                    strokeWidth={1}
+                  />
+                )}
                 {REACTION_TYPES.map((t) => (
                   <Area
                     key={t}
                     type="monotone"
                     dataKey={t}
+                    name={REACTION_META[t].label}
                     stackId="1"
                     stroke={REACTION_META[t].color}
+                    strokeWidth={2}
                     fill={`url(#g-${t})`}
-                    isAnimationActive={false}
+                    isAnimationActive
+                    animationDuration={650}
+                    animationEasing="ease-out"
                   />
                 ))}
               </AreaChart>
@@ -252,6 +329,13 @@ export default function PresenterView({
 }
 
 // ── helpers / subcomponents ─────────────────────────────────────────────────
+
+function formatClock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return `${m}:${ss}`;
+}
 
 function toChartRows(data: TimelineResp | null) {
   if (!data || data.buckets.length === 0) return [];
@@ -315,31 +399,49 @@ function computeStats(data: TimelineResp | null) {
     frictionPct,
     topEmoji: grand > 0 ? REACTION_META[topType].emoji : "—",
     topLabel: grand > 0 ? REACTION_META[topType].label : "no data yet",
-    topColor: REACTION_META[topType].color,
+    topColor: grand > 0 ? REACTION_META[topType].color : "#8b8ba7",
   };
 }
 
-function Stat({
+function StatCard({
   label,
   value,
+  unit,
   accent,
   hint,
+  big,
 }: {
   label: string;
   value: number | string;
+  unit?: string;
   accent: string;
   hint?: string;
+  big?: boolean;
 }) {
   return (
-    <div className="card p-4">
+    <div
+      className="card relative overflow-hidden p-5"
+      style={{ borderColor: `${accent}40` }}
+    >
       <div className="label">{label}</div>
-      <div
-        className="mt-1 text-2xl font-black tabular-nums"
-        style={{ color: accent }}
-      >
-        {value}
+      <div className="mt-2 flex items-baseline gap-1.5">
+        <span
+          key={String(value)}
+          className={`animate-valuePop font-black leading-none tabular-nums ${
+            big ? "text-5xl" : "text-4xl"
+          }`}
+          style={{ color: accent }}
+        >
+          {value}
+        </span>
+        {unit && <span className="text-sm font-semibold text-muted">{unit}</span>}
       </div>
-      {hint && <div className="mt-0.5 text-[11px] text-muted">{hint}</div>}
+      {hint && <div className="mt-1.5 text-xs text-muted">{hint}</div>}
+      {/* soft color glow */}
+      <div
+        className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full blur-2xl"
+        style={{ background: `${accent}26` }}
+      />
     </div>
   );
 }
@@ -348,9 +450,9 @@ function Legend() {
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1">
       {REACTION_TYPES.map((t) => (
-        <span key={t} className="flex items-center gap-1 text-[11px] text-muted">
+        <span key={t} className="flex items-center gap-1.5 text-[11px] text-muted">
           <span
-            className="h-2 w-2 rounded-full"
+            className="h-2.5 w-2.5 rounded-[3px]"
             style={{ background: REACTION_META[t].color }}
           />
           {REACTION_META[t].label}
