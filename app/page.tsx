@@ -57,7 +57,7 @@ export default function CreateTalkPage() {
       </header>
 
       <p className="mb-10 max-w-xl text-xl font-medium leading-snug text-white/90">
-        Know exactly where your talk landed — and where you lost the room.
+        Know exactly where your talk landed and where you lost the room.
       </p>
 
       {!talk ? (
@@ -162,7 +162,7 @@ export default function CreateTalkPage() {
             <p className="text-base text-muted">by {talk.speaker}</p>
           )}
           <p className="mt-3 text-sm text-muted">
-            Share the code now — open the presenter view and press{" "}
+            Share the code and now open the presenter view and press{" "}
             <span className="font-semibold text-white">Start talk</span> when
             you begin. The timeline zeroes at that moment.
           </p>
