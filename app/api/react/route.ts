@@ -1,9 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordReaction } from "@/lib/dynamo";
 import { computeBucketIndex, isReactionType } from "@/lib/config";
+import { allow } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+// Best-effort abuse guard. Defaults allow enthusiastic tapping + Demo mode
+// (bursts of tens/sec) while throttling scripted spam. Tunable via env.
+const RATE_BURST = Number(process.env.REACTION_RATE_BURST || 80);
+const RATE_PER_SEC = Number(process.env.REACTION_RATE_PER_SEC || 40);
+
+function clientIp(req: NextRequest): string {
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]!.trim();
+  return req.ip || "local";
+}
 
 /**
  * POST /api/react — Access pattern 3: record a reaction.
@@ -17,6 +29,16 @@ export const runtime = "nodejs";
  */
 export async function POST(req: NextRequest) {
   try {
+    // Best-effort per-IP rate limit (abuse guard). 429s are safe: audience
+    // writes are fire-and-forget with optimistic UI, so a dropped spam write
+    // never breaks the experience.
+    if (!allow(`react:${clientIp(req)}`, RATE_BURST, RATE_PER_SEC)) {
+      return NextResponse.json(
+        { error: "rate limited" },
+        { status: 429, headers: { "Retry-After": "1" } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const { talkId, type, startedAt, bucketMs } = body ?? {};
 

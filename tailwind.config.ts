@@ -1,6 +1,12 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
+  // Only apply `hover:` styles on devices that actually support hovering.
+  // On touchscreens this prevents the classic "first tap just triggers hover,
+  // second tap activates" double-tap problem.
+  future: {
+    hoverOnlyWhenSupported: true,
+  },
   content: [
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
     "./components/**/*.{js,ts,jsx,tsx,mdx}",

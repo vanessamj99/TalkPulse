@@ -6,8 +6,8 @@ export const runtime = "nodejs";
 
 /**
  * GET /api/join/:joinCode — Access pattern 2: resolve a join code to a talk
- * via GSI1. Returns just what the audience pad needs (incl. startedAt/bucketMs
- * so the reaction write path can stay zero-read).
+ * via the single-table JOIN# mapping item. Returns just what the audience pad
+ * needs (incl. startedAt/bucketMs so the reaction write path can stay zero-read).
  */
 export async function GET(
   _req: NextRequest,

@@ -15,7 +15,9 @@
  * in lib/sim.ts and is shared with the in-browser "Demo mode" toggle.
  */
 
-import "dotenv/config";
+import { config } from "dotenv";
+config({ path: ".env.local" }); // vercel env pull writes here (incl. VERCEL_OIDC_TOKEN)
+config({ path: ".env" }); // fallback; does not override already-set vars
 import { getTalk, recordReaction } from "../lib/dynamo";
 import { buildReactionPlan } from "../lib/sim";
 import { computeBucketIndex, REACTION_META } from "../lib/config";

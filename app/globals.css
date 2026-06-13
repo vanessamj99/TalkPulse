@@ -11,6 +11,20 @@ body {
   height: 100%;
 }
 
+/* Remove the 300ms tap delay / double-tap-to-zoom and the grey tap flash on
+   touch devices, so buttons and inputs respond on the very first tap. */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+button,
+a,
+input,
+textarea,
+label,
+[role="button"] {
+  touch-action: manipulation;
+}
+
 body {
   @apply bg-ink text-white antialiased;
   background:

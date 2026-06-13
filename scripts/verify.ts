@@ -3,7 +3,7 @@
  * before any UI is built:
  *
  *   1. createTalk                       (Put)
- *   2. resolveJoinCode -> same talk     (Query GSI1)
+ *   2. resolveJoinCode -> same talk     (GetItem JOIN# mapping item)
  *   3. fire N reactions across types    (UpdateItem ADD, random shards)
  *   4. queryTimeline window + full      (Query + sum shards)
  *   5. assert the aggregated totals == what we fired
@@ -12,7 +12,9 @@
  *   npm run verify         (add to package.json) or: npx tsx scripts/verify.ts
  */
 
-import "dotenv/config";
+import { config } from "dotenv";
+config({ path: ".env.local" }); // vercel env pull writes here (incl. VERCEL_OIDC_TOKEN)
+config({ path: ".env" }); // fallback; does not override already-set vars
 import {
   createTalk,
   resolveJoinCode,
@@ -37,7 +39,7 @@ async function main() {
   });
   console.log(`  talkId=${talk.talkId} joinCode=${talk.joinCode}`);
 
-  console.log("→ Resolving join code via GSI1…");
+  console.log("→ Resolving join code via JOIN# mapping item…");
   const resolved = await resolveJoinCode(talk.joinCode);
   assert(resolved?.talkId === talk.talkId, "join code resolves to the same talk");
 

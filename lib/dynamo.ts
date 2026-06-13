@@ -2,31 +2,40 @@
  * TalkPulse — DynamoDB single-table data layer.
  * =============================================
  *
- * EVERYTHING lives in one table (`DYNAMODB_TABLE`, default "TalkPulse"):
+ * EVERYTHING lives in one pre-provisioned table (the Vercel AWS Databases
+ * integration creates it and injects its config via env):
  *
- *   PK (S)   partition key
- *   SK (S)   sort key
- *   ttl (N)  epoch-seconds TTL attribute (auto-expiry)
- *   GSI1     GSI1PK (S) / GSI1SK (S)  — join-code lookups
- *   billing  PAY_PER_REQUEST (on-demand) — absorbs live-talk spikes
+ *   DYNAMODB_TABLE_NAME            table name
+ *   DYNAMODB_TABLE_PARTITION_KEY  partition-key ATTRIBUTE NAME
+ *   DYNAMODB_TABLE_SORT_KEY       sort-key ATTRIBUTE NAME
+ *   AWS_REGION / AWS_ROLE_ARN     region + IAM role for OIDC auth
+ *
+ * Auth is role-based via Vercel OIDC (no static access keys): we hand the SDK
+ * `awsCredentialsProvider({ roleArn: AWS_ROLE_ARN })`, which works on Vercel and
+ * locally when a `VERCEL_OIDC_TOKEN` is present (pulled via `vercel env pull`).
+ *
+ * The key ATTRIBUTE NAMES come from env, but the composite key VALUE scheme is
+ * ours (`TALK#<id>` / `META`, `AGG#<bucket>#<type>#<shard>`, `JOIN#<code>`).
  *
  * ── Item shapes ───────────────────────────────────────────────────────────
  *
  *  Talk metadata
- *    PK     = TALK#<talkId>
- *    SK     = META
- *    GSI1PK = JOIN#<joinCode>      GSI1SK = TALK#<talkId>
- *    attrs  : title, speaker, status("live"|"ended"), joinCode,
- *             startedAt(ms), endedAt(ms?), bucketMs
+ *    <pk> = TALK#<talkId>      <sk> = META
+ *    attrs: title, speaker, status("live"|"ended"), joinCode,
+ *           startedAt(ms), endedAt(ms?), bucketMs
+ *
+ *  Join-code mapping  (replaces the old GSI1 — table has no secondary index)
+ *    <pk> = JOIN#<joinCode>    <sk> = JOIN
+ *    attrs: talkId
  *
  *  Reaction aggregate bucket  (write-sharded atomic counter — the core idea)
- *    PK     = TALK#<talkId>
- *    SK     = AGG#<bucketIndex(6)>#<reactionType>#<shard>
- *    attrs  : count(N), ttl(N)
+ *    <pk> = TALK#<talkId>
+ *    <sk> = AGG#<bucketIndex(6)>#<reactionType>#<shard>
+ *    attrs: count(N), ttl(N)
  *
  * ── Access patterns (each maps to one exported function below) ─────────────
  *   1. Create / read talk meta .......... createTalk / getTalk    (Put / GetItem)
- *   2. Resolve join code -> talk ........ resolveJoinCode         (Query GSI1)
+ *   2. Resolve join code -> talk ........ resolveJoinCode         (GetItem mapping)
  *   3. Record a reaction ................ recordReaction          (UpdateItem ADD)
  *   4. Live timeline (recent window) .... queryTimeline           (Query + sum shards)
  *   5. Post-talk heatmap (full range) ... queryTimeline (full)    (Query + sum shards)
@@ -42,6 +51,7 @@ import {
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { awsCredentialsProvider } from "@vercel/functions/oidc";
 import {
   REACTION_TYPES,
   ReactionType,
@@ -53,23 +63,48 @@ import {
   makeTalkId,
 } from "./config";
 
-// ── Client (singleton across warm lambda invocations) ──────────────────────
+// ── Table + key-attribute names (from the Vercel integration's env) ─────────
+//
+// IMPORTANT: these are read LAZILY (at call time), never captured at module
+// load. The standalone scripts load `.env.local` via dotenv in their body,
+// which runs AFTER static imports are evaluated — so reading env at import
+// time would capture the fallbacks instead of the real values.
 
-export const TABLE = process.env.DYNAMODB_TABLE || "TalkPulse";
-export const GSI1 = "GSI1";
+function tableName(): string {
+  return (
+    process.env.DYNAMODB_TABLE_NAME || process.env.DYNAMODB_TABLE || "TalkPulse"
+  );
+}
+/** The actual attribute NAME of the table's partition key (e.g. "PK"). */
+function pkAttr(): string {
+  return process.env.DYNAMODB_TABLE_PARTITION_KEY || "PK";
+}
+/** The actual attribute NAME of the table's sort key (e.g. "SK"). */
+function skAttr(): string {
+  return process.env.DYNAMODB_TABLE_SORT_KEY || "SK";
+}
+
+// ── Client (singleton across warm lambda invocations) ──────────────────────
 
 let _doc: DynamoDBDocumentClient | null = null;
 
 /**
- * Lazily build a DocumentClient. Credentials/region come from the standard
- * AWS env vars (AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) — the
- * SDK's default provider chain — so the code is source-agnostic and never
- * hardcodes secrets.
+ * Lazily build a DocumentClient using Vercel OIDC role assumption. No secrets
+ * are ever hardcoded or read from static keys — the credential provider
+ * exchanges the request's OIDC token for temporary creds for AWS_ROLE_ARN.
  */
 export function doc(): DynamoDBDocumentClient {
   if (_doc) return _doc;
+  const region = process.env.AWS_REGION || "us-east-1";
+  const roleArn = process.env.AWS_ROLE_ARN;
+
   const client = new DynamoDBClient({
-    region: process.env.AWS_REGION || "us-east-1",
+    region,
+    // If a role ARN is present, assume it via OIDC; otherwise fall back to the
+    // default provider chain (useful for non-Vercel/local-IAM setups).
+    ...(roleArn
+      ? { credentials: awsCredentialsProvider({ roleArn }) }
+      : {}),
   });
   _doc = DynamoDBDocumentClient.from(client, {
     marshallOptions: { removeUndefinedValues: true },
@@ -77,14 +112,20 @@ export function doc(): DynamoDBDocumentClient {
   return _doc;
 }
 
-// ── Key builders (single source of truth for the key schema) ───────────────
+// ── Key helpers (single source of truth for the key schema) ────────────────
+
+/** Build a primary-key object using the table's real attribute names. */
+function key(pk: string, sk: string): Record<string, string> {
+  return { [pkAttr()]: pk, [skAttr()]: sk };
+}
 
 const pkTalk = (talkId: string) => `TALK#${talkId}`;
-const skMeta = () => "META";
-const gsi1Join = (code: string) => `JOIN#${code.toUpperCase()}`;
+const SK_META = "META";
+const pkJoin = (code: string) => `JOIN#${code.toUpperCase()}`;
+const SK_JOIN = "JOIN";
 const skAgg = (bucketIndex: number, type: ReactionType, shard: number) =>
   `AGG#${padBucket(bucketIndex)}#${type}#${shard}`;
-/** SK prefix that bounds a single bucket's items, used for range queries. */
+/** SK bounds for a single bucket's items, used for range queries. */
 const skAggBucketLo = (bucketIndex: number) => `AGG#${padBucket(bucketIndex)}`;
 const skAggBucketHi = (bucketIndex: number) => `AGG#${padBucket(bucketIndex)}#~`; // '~' sorts after type/shard
 
@@ -129,49 +170,45 @@ export async function createTalk(input: {
     bucketMs: input.bucketMs && input.bucketMs > 0 ? input.bucketMs : DEFAULT_BUCKET_MS,
   };
 
-  await doc().send(
-    new PutCommand({
-      TableName: TABLE,
-      Item: {
-        PK: pkTalk(talk.talkId),
-        SK: skMeta(),
-        GSI1PK: gsi1Join(talk.joinCode),
-        GSI1SK: pkTalk(talk.talkId),
-        ...talk,
-      },
-      // Defensive: never clobber an existing talk id.
-      ConditionExpression: "attribute_not_exists(PK)",
-    })
-  );
+  await Promise.all([
+    // Meta item.
+    doc().send(
+      new PutCommand({
+        TableName: tableName(),
+        Item: { ...key(pkTalk(talk.talkId), SK_META), ...talk },
+        ConditionExpression: "attribute_not_exists(#pk)",
+        ExpressionAttributeNames: { "#pk": pkAttr() },
+      })
+    ),
+    // Join-code mapping item (replaces the GSI1 lookup).
+    doc().send(
+      new PutCommand({
+        TableName: tableName(),
+        Item: { ...key(pkJoin(talk.joinCode), SK_JOIN), talkId: talk.talkId },
+      })
+    ),
+  ]);
 
   return talk;
 }
 
-/** GetItem PK=TALK#id, SK=META. */
+/** GetItem <pk>=TALK#id, <sk>=META. */
 export async function getTalk(talkId: string): Promise<Talk | null> {
   const res = await doc().send(
-    new GetCommand({
-      TableName: TABLE,
-      Key: { PK: pkTalk(talkId), SK: skMeta() },
-    })
+    new GetCommand({ TableName: tableName(), Key: key(pkTalk(talkId), SK_META) })
   );
   return (res.Item as Talk | undefined) ?? null;
 }
 
-// ── Access pattern 2: resolve join code -> talk (Query GSI1) ───────────────
+// ── Access pattern 2: resolve join code -> talk (GetItem mapping item) ─────
 
 export async function resolveJoinCode(joinCode: string): Promise<Talk | null> {
   const res = await doc().send(
-    new QueryCommand({
-      TableName: TABLE,
-      IndexName: GSI1,
-      KeyConditionExpression: "GSI1PK = :pk",
-      ExpressionAttributeValues: { ":pk": gsi1Join(joinCode) },
-      Limit: 1,
-    })
+    new GetCommand({ TableName: tableName(), Key: key(pkJoin(joinCode), SK_JOIN) })
   );
-  const item = res.Items?.[0] as Talk | undefined;
-  return item ?? null;
+  const talkId = res.Item?.talkId as string | undefined;
+  if (!talkId) return null;
+  return getTalk(talkId);
 }
 
 // ── Access pattern 3: record a reaction (atomic ADD on a random shard) ──────
@@ -180,16 +217,16 @@ export async function resolveJoinCode(joinCode: string): Promise<Talk | null> {
  * The hot write path. Pure `UpdateItem ADD count :one` — never a
  * read-modify-write. A random shard suffix spreads concurrent writes for the
  * same (bucket,type) across SHARD_COUNT partitions so no single partition key
- * becomes hot. Returns the chosen shard/bucket for optional client feedback.
+ * becomes hot. Reads sum across shards.
  *
  * `bucketIndex` is computed by the caller from the talk's startedAt + bucketMs
- * (passed through from the join step) so this path needs ZERO reads.
+ * (carried over from the join step) so this path needs ZERO reads.
  */
 export async function recordReaction(params: {
   talkId: string;
   type: ReactionType;
   bucketIndex: number;
-  /** TTL anchor; defaults to now. Real expiry is anchored to talk end + 30d. */
+  /** TTL anchor; defaults to now. */
   ttlAnchorMs?: number;
 }): Promise<{ shard: number; bucketIndex: number }> {
   const shard = Math.floor(Math.random() * SHARD_COUNT);
@@ -198,11 +235,8 @@ export async function recordReaction(params: {
 
   await doc().send(
     new UpdateCommand({
-      TableName: TABLE,
-      Key: {
-        PK: pkTalk(params.talkId),
-        SK: skAgg(params.bucketIndex, params.type, shard),
-      },
+      TableName: tableName(),
+      Key: key(pkTalk(params.talkId), skAgg(params.bucketIndex, params.type, shard)),
       UpdateExpression: "ADD #c :one SET #ttl = if_not_exists(#ttl, :ttl)",
       ExpressionAttributeNames: { "#c": "count", "#ttl": "ttl" },
       ExpressionAttributeValues: { ":one": 1, ":ttl": ttl },
@@ -222,8 +256,8 @@ export async function recordReaction(params: {
  *   presenter only pulls the tail of the timeline each poll.
  * - Pattern 5 (recap): omit the window to read the whole talk for the heatmap.
  *
- * Uses `SK BETWEEN` over the zero-padded bucket range (begins_with(AGG#) for
- * the full range), which is a single tight partition query — no scans.
+ * Uses `<sk> BETWEEN` over the zero-padded bucket range (begins_with(<sk>,AGG#)
+ * for the full range), a single tight partition query — no scans.
  */
 export async function queryTimeline(
   talk: Talk,
@@ -233,8 +267,8 @@ export async function queryTimeline(
     typeof opts.fromBucket === "number" && typeof opts.toBucket === "number";
 
   const keyCond = hasWindow
-    ? "PK = :pk AND SK BETWEEN :lo AND :hi"
-    : "PK = :pk AND begins_with(SK, :agg)";
+    ? "#pk = :pk AND #sk BETWEEN :lo AND :hi"
+    : "#pk = :pk AND begins_with(#sk, :agg)";
 
   const values = hasWindow
     ? {
@@ -244,23 +278,23 @@ export async function queryTimeline(
       }
     : { ":pk": pkTalk(talk.talkId), ":agg": "AGG#" };
 
-  // Accumulate across pages and shards.
   const byBucket = new Map<number, TimelineBucket>();
   let ExclusiveStartKey: Record<string, unknown> | undefined;
 
   do {
     const res = await doc().send(
       new QueryCommand({
-        TableName: TABLE,
+        TableName: tableName(),
         KeyConditionExpression: keyCond,
+        ExpressionAttributeNames: { "#pk": pkAttr(), "#sk": skAttr() },
         ExpressionAttributeValues: values,
         ExclusiveStartKey,
       })
     );
 
     for (const item of res.Items ?? []) {
-      // SK = AGG#<bucket>#<type>#<shard>
-      const parts = String(item.SK).split("#");
+      // <sk> = AGG#<bucket>#<type>#<shard>
+      const parts = String(item[skAttr()]).split("#");
       if (parts.length < 4) continue;
       const bucketIndex = Number(parts[1]);
       const type = parts[2] as ReactionType;
@@ -291,16 +325,63 @@ export async function queryTimeline(
   );
 }
 
+// ── Observability: per-shard raw counts (for load tests / sharding proof) ──
+
+export interface ShardStat {
+  bucketIndex: number;
+  type: ReactionType;
+  shard: number;
+  count: number;
+}
+
+/**
+ * Like queryTimeline, but returns the RAW per-shard items WITHOUT summing —
+ * used by the load test to prove that writes for a hot (bucket,type) counter
+ * are spread evenly across all SHARD_COUNT shards. Not on any hot path.
+ */
+export async function queryShardStats(talk: Talk): Promise<ShardStat[]> {
+  const out: ShardStat[] = [];
+  let ExclusiveStartKey: Record<string, unknown> | undefined;
+
+  do {
+    const res = await doc().send(
+      new QueryCommand({
+        TableName: tableName(),
+        KeyConditionExpression: "#pk = :pk AND begins_with(#sk, :agg)",
+        ExpressionAttributeNames: { "#pk": pkAttr(), "#sk": skAttr() },
+        ExpressionAttributeValues: { ":pk": pkTalk(talk.talkId), ":agg": "AGG#" },
+        ExclusiveStartKey,
+      })
+    );
+
+    for (const item of res.Items ?? []) {
+      const parts = String(item[skAttr()]).split("#"); // AGG#<bucket>#<type>#<shard>
+      if (parts.length < 4) continue;
+      const type = parts[2] as ReactionType;
+      if (!REACTION_TYPES.includes(type)) continue;
+      out.push({
+        bucketIndex: Number(parts[1]),
+        type,
+        shard: Number(parts[3]),
+        count: Number(item.count) || 0,
+      });
+    }
+    ExclusiveStartKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+  } while (ExclusiveStartKey);
+
+  return out;
+}
+
 // ── Access pattern 6: end a talk ───────────────────────────────────────────
 
 export async function endTalk(talkId: string): Promise<Talk | null> {
   const res = await doc().send(
     new UpdateCommand({
-      TableName: TABLE,
-      Key: { PK: pkTalk(talkId), SK: skMeta() },
+      TableName: tableName(),
+      Key: key(pkTalk(talkId), SK_META),
       UpdateExpression: "SET #s = :ended, endedAt = :now",
-      ConditionExpression: "attribute_exists(PK)",
-      ExpressionAttributeNames: { "#s": "status" },
+      ConditionExpression: "attribute_exists(#pk)",
+      ExpressionAttributeNames: { "#s": "status", "#pk": pkAttr() },
       ExpressionAttributeValues: { ":ended": "ended", ":now": Date.now() },
       ReturnValues: "ALL_NEW",
     })
