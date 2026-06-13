@@ -1,0 +1,48 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-ink text-white antialiased;
+  background:
+    radial-gradient(1100px 600px at 15% -10%, rgba(168, 85, 247, 0.16), transparent 60%),
+    radial-gradient(900px 500px at 110% 10%, rgba(56, 189, 248, 0.12), transparent 55%),
+    #0a0a0f;
+  background-attachment: fixed;
+}
+
+/* Thin scrollbars to keep the dark UI clean */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a3a transparent;
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-white/10 bg-panel/80 backdrop-blur shadow-xl;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-primary {
+    @apply btn bg-white text-ink hover:bg-white/90;
+  }
+  .btn-ghost {
+    @apply btn border border-white/15 text-white hover:bg-white/5;
+  }
+  .label {
+    @apply text-xs font-medium uppercase tracking-wider text-muted;
+  }
+  .input {
+    @apply w-full rounded-xl border border-white/10 bg-panel2 px-4 py-3 text-white placeholder:text-muted/60 outline-none focus:border-white/30;
+  }
+}
