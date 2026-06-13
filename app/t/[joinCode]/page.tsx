@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { REACTION_TYPES, REACTION_META, ReactionType } from "@/lib/config";
 
+type TalkStatus = "lobby" | "live" | "ended";
+
 interface ResolvedTalk {
   talkId: string;
   title: string;
   speaker: string;
-  status: "live" | "ended";
-  startedAt: number;
+  status: TalkStatus;
+  startedAt?: number | null;
   bucketMs: number;
 }
 
@@ -17,6 +19,8 @@ interface Floater {
   emoji: string;
   x: number;
 }
+
+const STATUS_POLL_MS = 2500;
 
 export default function AudiencePad({
   params,
@@ -30,24 +34,46 @@ export default function AudiencePad({
   const [floaters, setFloaters] = useState<Floater[]>([]);
   const floaterId = useRef(0);
 
+  // Resolve the join code, then keep polling its status so the pad flips from
+  // "waiting" -> live -> ended on its own. Polling stops once ended.
   useEffect(() => {
     let active = true;
-    fetch(`/api/join/${code}`)
-      .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-      .then(({ ok, d }) => {
+    let timer: ReturnType<typeof setTimeout>;
+
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/join/${code}`, { cache: "no-store" });
+        const d = await res.json();
         if (!active) return;
-        if (!ok) setError(d.error || "Invalid join code");
-        else setTalk(d);
-      })
-      .catch(() => active && setError("Could not connect"));
+        if (!res.ok) {
+          setError(d.error || "Invalid join code");
+          return;
+        }
+        setTalk(d as ResolvedTalk);
+        // Keep polling while not ended (catches lobby -> live and live -> ended).
+        if (d.status !== "ended") {
+          timer = setTimeout(poll, STATUS_POLL_MS);
+        }
+      } catch {
+        if (active) timer = setTimeout(poll, STATUS_POLL_MS);
+      }
+    };
+    poll();
+
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [code]);
 
+  const live = talk?.status === "live";
+
   const react = useCallback(
     (type: ReactionType) => {
-      if (!talk) return;
+      // Only accept taps while the talk is live and has a real start clock.
+      if (!talk || talk.status !== "live" || typeof talk.startedAt !== "number") {
+        return;
+      }
       // Optimistic UI: bump local count + spawn a floating emoji immediately.
       setCounts((c) => ({ ...c, [type]: (c[type] || 0) + 1 }));
       const id = floaterId.current++;
@@ -132,28 +158,46 @@ export default function AudiencePad({
       </div>
 
       <header className="text-center">
-        <div className="inline-flex items-center gap-2 rounded-full bg-agree/15 px-3 py-1 text-xs font-medium text-agree">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-agree" />
-          Live
-        </div>
-        <h1 className="mt-2 line-clamp-2 text-lg font-bold">{talk.title}</h1>
-        {talk.speaker && (
-          <p className="text-sm text-muted">{talk.speaker}</p>
+        {live ? (
+          <div className="inline-flex items-center gap-2 rounded-full bg-agree/15 px-3 py-1 text-xs font-medium text-agree">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-agree" />
+            Live
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-medium text-muted">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted" />
+            Waiting to start
+          </div>
         )}
+        <h1 className="mt-2 line-clamp-2 text-lg font-bold">{talk.title}</h1>
+        {talk.speaker && <p className="text-sm text-muted">{talk.speaker}</p>}
       </header>
 
       <p className="mt-2 text-center text-xs text-muted">
-        Tap how you feel — as often as you like
+        {live
+          ? "Tap how you feel — as often as you like"
+          : "Waiting for the talk to start…"}
       </p>
 
-      <div className="mt-4 grid flex-1 grid-cols-2 gap-3">
+      <div className="relative mt-4 grid flex-1 grid-cols-2 gap-3">
+        {!live && (
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+            <div className="rounded-full bg-black/55 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm">
+              ⏳ Reactions open when the speaker starts
+            </div>
+          </div>
+        )}
         {REACTION_TYPES.map((type) => {
           const meta = REACTION_META[type];
           return (
             <button
               key={type}
               onClick={() => react(type)}
-              className="group relative flex flex-col items-center justify-center gap-2 rounded-3xl border border-white/10 text-white transition active:scale-95"
+              disabled={!live}
+              aria-disabled={!live}
+              className={`group relative flex flex-col items-center justify-center gap-2 rounded-3xl border border-white/10 text-white transition ${
+                live ? "active:scale-95" : "opacity-40 grayscale"
+              }`}
               style={{
                 background: `linear-gradient(160deg, ${meta.color}33, ${meta.color}14)`,
               }}

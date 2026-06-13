@@ -18,7 +18,7 @@
 import { config } from "dotenv";
 config({ path: ".env.local" }); // vercel env pull writes here (incl. VERCEL_OIDC_TOKEN)
 config({ path: ".env" }); // fallback; does not override already-set vars
-import { getTalk, recordReaction } from "../lib/dynamo";
+import { getTalk, startTalk, recordReaction } from "../lib/dynamo";
 import { buildReactionPlan } from "../lib/sim";
 import { computeBucketIndex, REACTION_META } from "../lib/config";
 
@@ -38,10 +38,17 @@ async function main() {
   const intensity = Number(arg("intensity", "1.2"));
   const baseUrl = arg("url");
 
-  const talk = await getTalk(talkId);
+  let talk = await getTalk(talkId);
   if (!talk) {
     console.error(`✗ talk ${talkId} not found`);
     process.exit(1);
+  }
+
+  // Auto-start so the accelerated demo runs unchanged even on a fresh "lobby"
+  // talk. Idempotent: a talk that's already live keeps its original startedAt.
+  if (talk.status === "lobby") {
+    console.log("→ talk is in lobby; starting it (lobby -> live)…");
+    talk = (await startTalk(talkId)) ?? talk;
   }
 
   const plan = buildReactionPlan({ durationMs: durationSec * 1000, intensity });
@@ -67,7 +74,7 @@ async function main() {
         }),
       }).catch(() => {});
     } else {
-      const bucketIndex = computeBucketIndex(talk!.startedAt, talk!.bucketMs);
+      const bucketIndex = computeBucketIndex(talk!.startedAt!, talk!.bucketMs);
       await recordReaction({ talkId, type, bucketIndex }).catch(() => {});
     }
   }

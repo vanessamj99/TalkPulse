@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { recordReaction } from "@/lib/dynamo";
+import { getTalk, recordReaction } from "@/lib/dynamo";
 import { computeBucketIndex, isReactionType } from "@/lib/config";
 import { allow } from "@/lib/ratelimit";
 
@@ -50,6 +50,21 @@ export async function POST(req: NextRequest) {
     }
     if (typeof startedAt !== "number" || typeof bucketMs !== "number" || bucketMs <= 0) {
       return NextResponse.json({ error: "startedAt/bucketMs required" }, { status: 400 });
+    }
+
+    // Defensive lifecycle guard: only accept reactions while the talk is live.
+    // This is a backstop (a lobby talk has no startedAt for the client to send,
+    // and the audience pad disables tapping off-live) — the counter write below
+    // is still the same pure atomic ADD with no read-modify-write.
+    const talk = await getTalk(talkId);
+    if (!talk) {
+      return NextResponse.json({ error: "talk not found" }, { status: 404 });
+    }
+    if (talk.status !== "live") {
+      return NextResponse.json(
+        { error: `talk is ${talk.status}, not live` },
+        { status: 409 }
+      );
     }
 
     const bucketIndex = computeBucketIndex(startedAt, bucketMs);

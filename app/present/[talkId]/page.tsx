@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { QRCodeSVG } from "qrcode.react";
 import {
   Area,
   AreaChart,
@@ -18,6 +19,18 @@ import {
 } from "@/lib/config";
 import { buildReactionPlan } from "@/lib/sim";
 
+type TalkStatus = "lobby" | "live" | "ended";
+
+interface TalkMeta {
+  talkId: string;
+  title: string;
+  speaker: string;
+  status: TalkStatus;
+  joinCode: string;
+  startedAt?: number | null;
+  bucketMs: number;
+}
+
 interface Bucket {
   bucketIndex: number;
   t: number;
@@ -27,8 +40,8 @@ interface Bucket {
 interface TimelineResp {
   talk: {
     talkId: string;
-    status: "live" | "ended";
-    startedAt: number;
+    status: TalkStatus;
+    startedAt: number | null;
     endedAt: number | null;
     bucketMs: number;
   };
@@ -46,15 +59,37 @@ export default function PresenterView({
 }) {
   const router = useRouter();
   const { talkId } = params;
+  const [meta, setMeta] = useState<TalkMeta | null>(null);
+  const [status, setStatus] = useState<TalkStatus | null>(null);
   const [data, setData] = useState<TimelineResp | null>(null);
+  const [starting, setStarting] = useState(false);
   const [ending, setEnding] = useState(false);
   const [demo, setDemo] = useState(false);
-  const [meta, setMeta] = useState<{ title: string; speaker: string } | null>(null);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const demoTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  // Poll the recent-window timeline (access pattern 4). [data/polling — unchanged]
+  // One-time meta fetch — gives us title/speaker/status/joinCode/bucketMs.
   useEffect(() => {
+    let active = true;
+    fetch(`/api/talks/${talkId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.talk) {
+          setMeta(d.talk as TalkMeta);
+          setStatus((prev) => prev ?? (d.talk.status as TalkStatus));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [talkId]);
+
+  // Poll the recent-window timeline ONLY once the talk has started (live or
+  // ended). In "lobby" there's nothing to poll. [polling/data — unchanged]
+  const pollEnabled = status === "live" || status === "ended";
+  useEffect(() => {
+    if (!pollEnabled) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -64,7 +99,10 @@ export default function PresenterView({
           { cache: "no-store" }
         );
         const json = await res.json();
-        if (active && res.ok) setData(json);
+        if (active && res.ok) {
+          setData(json);
+          setStatus(json.talk.status as TalkStatus);
+        }
       } catch {
         /* keep last good data */
       }
@@ -75,23 +113,7 @@ export default function PresenterView({
       active = false;
       clearTimeout(timer);
     };
-  }, [talkId]);
-
-  // One-time fetch of talk meta — display only (title in header). Not polled.
-  useEffect(() => {
-    let active = true;
-    fetch(`/api/talks/${talkId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d?.talk) {
-          setMeta({ title: d.talk.title, speaker: d.talk.speaker });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [talkId]);
+  }, [talkId, pollEnabled]);
 
   // Cosmetic 1s clock for the elapsed-time readout (not data polling).
   useEffect(() => {
@@ -99,18 +121,48 @@ export default function PresenterView({
     return () => clearInterval(id);
   }, []);
 
+  // Idempotent start helper; returns the resolved startedAt.
+  const ensureStarted = useCallback(async (): Promise<number | null> => {
+    const res = await fetch(`/api/talks/${talkId}/start`, { method: "POST" });
+    const json = await res.json().catch(() => null);
+    const t = json?.talk as TalkMeta | undefined;
+    if (t) {
+      setMeta(t);
+      setStatus(t.status);
+      return typeof t.startedAt === "number" ? t.startedAt : null;
+    }
+    return null;
+  }, [talkId]);
+
+  async function startTalk() {
+    setStarting(true);
+    try {
+      await ensureStarted();
+    } finally {
+      setStarting(false);
+    }
+  }
+
   const stopDemo = useCallback(() => {
     demoTimers.current.forEach(clearTimeout);
     demoTimers.current = [];
     setDemo(false);
   }, []);
 
-  // Demo mode: drive a synthetic audience from this browser via the real
-  // write path on an accelerated clock so the arc forms in ~75s.
-  const startDemo = useCallback(() => {
-    if (!data) return;
+  // Demo mode: drive a synthetic audience from this browser via the real write
+  // path on an accelerated clock. It AUTO-STARTS the talk first (idempotent) so
+  // the accelerated demo runs unchanged regardless of lifecycle state.
+  const startDemo = useCallback(async () => {
+    const bucketMs = meta?.bucketMs ?? 2000;
     setDemo(true);
-    const { startedAt, bucketMs } = data.talk;
+    let startedAt = typeof meta?.startedAt === "number" ? meta.startedAt : null;
+    if (status !== "live" || startedAt == null) {
+      startedAt = await ensureStarted();
+    }
+    if (startedAt == null) {
+      setDemo(false);
+      return;
+    }
     const plan = buildReactionPlan({ durationMs: 75_000, intensity: 1.2 });
     demoTimers.current = plan.map((ev) =>
       setTimeout(() => {
@@ -124,7 +176,7 @@ export default function PresenterView({
     );
     // auto-clear flag when plan finishes
     demoTimers.current.push(setTimeout(() => setDemo(false), 76_000));
-  }, [data, talkId]);
+  }, [meta, status, ensureStarted, talkId]);
 
   useEffect(() => () => demoTimers.current.forEach(clearTimeout), []);
 
@@ -141,10 +193,87 @@ export default function PresenterView({
 
   const chart = useMemo(() => toChartRows(data), [data]);
   const stats = useMemo(() => computeStats(data), [data]);
-  const ended = data?.talk.status === "ended";
 
-  // Elapsed clock (derived from existing polled startedAt/endedAt).
-  const startedAt = data?.talk.startedAt;
+  // Loading shell until we know the talk's status.
+  if (!meta || status === null) {
+    return (
+      <main className="grid min-h-screen place-items-center px-6">
+        <div className="animate-pulse text-muted">Loading talk…</div>
+      </main>
+    );
+  }
+
+  // ── LOBBY: not started yet — show QR/join code + prominent Start button ──
+  if (status === "lobby") {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const joinUrl = `${origin}/t/${meta.joinCode}`;
+    return (
+      <main className="mx-auto flex min-h-screen max-w-2xl flex-col px-5 py-8">
+        <header className="mb-8 flex items-center gap-3">
+          <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-mindblown to-fire text-lg">
+            💓
+          </div>
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-bold leading-tight">{meta.title}</h1>
+            {meta.speaker ? (
+              <p className="truncate text-sm text-muted">{meta.speaker}</p>
+            ) : (
+              <p className="text-sm text-muted">the emotional EKG of a talk</p>
+            )}
+          </div>
+        </header>
+
+        <section className="card p-6 text-center sm:p-8">
+          <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-muted">
+            <span className="h-1.5 w-1.5 rounded-full bg-muted" />
+            In lobby
+          </span>
+          <p className="mt-4 text-sm text-muted">
+            Have your audience scan to join. The engagement timeline starts at
+            <span className="font-semibold text-white"> 0:00</span> the moment
+            you press Start.
+          </p>
+
+          <div className="mx-auto mt-6 w-fit rounded-2xl bg-white p-4">
+            <QRCodeSVG value={joinUrl} size={196} />
+          </div>
+
+          <p className="mt-5 label">Join code</p>
+          <p className="text-4xl font-black tracking-[0.3em]">{meta.joinCode}</p>
+          <a
+            href={joinUrl}
+            className="mt-2 inline-block break-all text-sm text-question hover:underline"
+          >
+            {joinUrl}
+          </a>
+
+          <button
+            onClick={startTalk}
+            disabled={starting}
+            className="btn-primary mt-8 w-full py-4 text-base"
+          >
+            {starting ? "Starting…" : "● Start talk"}
+          </button>
+          <button
+            onClick={startDemo}
+            className="mt-2 w-full text-xs text-muted hover:text-white"
+          >
+            or run Demo mode (auto-starts + simulates an audience)
+          </button>
+        </section>
+
+        <footer className="mt-auto pt-10 text-center text-xs text-muted">
+          Single-table on Amazon DynamoDB · write-sharded counters
+        </footer>
+      </main>
+    );
+  }
+
+  // ── LIVE / ENDED: the engagement arc dashboard ──────────────────────────
+  const ended = status === "ended";
+  const startedAt =
+    (data?.talk.startedAt ?? null) ??
+    (typeof meta.startedAt === "number" ? meta.startedAt : null);
   const elapsedMs = startedAt
     ? (ended && data?.talk.endedAt ? data.talk.endedAt : clockNow) - startedAt
     : 0;
@@ -178,9 +307,9 @@ export default function PresenterView({
               </span>
             </div>
             <h1 className="truncate text-lg font-bold leading-tight sm:text-xl">
-              {meta?.title || "Live talk"}
+              {meta.title || "Live talk"}
             </h1>
-            {meta?.speaker ? (
+            {meta.speaker ? (
               <p className="truncate text-xs text-muted">{meta.speaker}</p>
             ) : null}
           </div>

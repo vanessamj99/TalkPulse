@@ -25,22 +25,26 @@ export async function GET(
     const windowParam = req.nextUrl.searchParams.get("window");
     let opts: { fromBucket?: number; toBucket?: number } = {};
 
-    if (windowParam) {
+    // In "lobby" the clock hasn't started (no startedAt) and there are no
+    // aggregate items yet — return an empty timeline without querying.
+    const hasStarted = typeof talk.startedAt === "number";
+
+    if (windowParam && hasStarted) {
       const windowSec = Math.max(1, Number(windowParam) || 60);
       // For a live talk the "now" edge is current time; for an ended talk,
       // clamp to endedAt so the window covers the tail of the recorded arc.
       const edge = talk.status === "ended" && talk.endedAt ? talk.endedAt : Date.now();
-      const toBucket = computeBucketIndex(talk.startedAt, talk.bucketMs, edge);
+      const toBucket = computeBucketIndex(talk.startedAt!, talk.bucketMs, edge);
       const span = Math.ceil((windowSec * 1000) / talk.bucketMs);
       opts = { fromBucket: Math.max(0, toBucket - span), toBucket };
     }
 
-    const buckets = await queryTimeline(talk, opts);
+    const buckets = hasStarted ? await queryTimeline(talk, opts) : [];
     return NextResponse.json({
       talk: {
         talkId: talk.talkId,
         status: talk.status,
-        startedAt: talk.startedAt,
+        startedAt: talk.startedAt ?? null,
         endedAt: talk.endedAt ?? null,
         bucketMs: talk.bucketMs,
       },

@@ -133,13 +133,16 @@ const THIRTY_DAYS_S = 30 * 24 * 60 * 60;
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
+export type TalkStatus = "lobby" | "live" | "ended";
+
 export interface Talk {
   talkId: string;
   title: string;
   speaker: string;
-  status: "live" | "ended";
+  status: TalkStatus;
   joinCode: string;
-  startedAt: number;
+  /** Unset while in "lobby"; set to the real content start when started. */
+  startedAt?: number;
   endedAt?: number;
   bucketMs: number;
 }
@@ -160,13 +163,15 @@ export async function createTalk(input: {
   speaker?: string;
   bucketMs?: number;
 }): Promise<Talk> {
+  // New talks open in "lobby": joinCode + bucketMs are fixed now, but the
+  // timeline clock (startedAt) is deliberately NOT set until startTalk(), so
+  // bucket 0 lines up with the real content start rather than creation time.
   const talk: Talk = {
     talkId: makeTalkId(),
     title: input.title.trim().slice(0, 140) || "Untitled talk",
     speaker: (input.speaker || "").trim().slice(0, 80),
-    status: "live",
+    status: "lobby",
     joinCode: makeJoinCode(),
-    startedAt: Date.now(),
     bucketMs: input.bucketMs && input.bucketMs > 0 ? input.bucketMs : DEFAULT_BUCKET_MS,
   };
 
@@ -198,6 +203,42 @@ export async function getTalk(talkId: string): Promise<Talk | null> {
     new GetCommand({ TableName: tableName(), Key: key(pkTalk(talkId), SK_META) })
   );
   return (res.Item as Talk | undefined) ?? null;
+}
+
+/**
+ * Start a talk: flip status "lobby" -> "live" and stamp startedAt = now.
+ *
+ * IDEMPOTENT by design — the conditional write only fires while the talk is
+ * still in "lobby", so re-pressing "Start" never resets startedAt (and never
+ * "un-ends" an ended talk). If the condition fails (already live/ended) we just
+ * return the current meta. Only touches the META item; no key/shard/bucket
+ * change. The startedAt it sets is the single source of truth for bucket math.
+ */
+export async function startTalk(talkId: string): Promise<Talk | null> {
+  try {
+    const res = await doc().send(
+      new UpdateCommand({
+        TableName: tableName(),
+        Key: key(pkTalk(talkId), SK_META),
+        UpdateExpression: "SET #s = :live, startedAt = :now",
+        ConditionExpression: "attribute_exists(#pk) AND #s = :lobby",
+        ExpressionAttributeNames: { "#s": "status", "#pk": pkAttr() },
+        ExpressionAttributeValues: {
+          ":live": "live",
+          ":lobby": "lobby",
+          ":now": Date.now(),
+        },
+        ReturnValues: "ALL_NEW",
+      })
+    );
+    return (res.Attributes as Talk | undefined) ?? null;
+  } catch (err) {
+    // Already started (or ended): idempotent no-op, return current state.
+    if ((err as { name?: string })?.name === "ConditionalCheckFailedException") {
+      return getTalk(talkId);
+    }
+    throw err;
+  }
 }
 
 // ── Access pattern 2: resolve join code -> talk (GetItem mapping item) ─────
@@ -278,6 +319,9 @@ export async function queryTimeline(
       }
     : { ":pk": pkTalk(talk.talkId), ":agg": "AGG#" };
 
+  // startedAt is unset only in "lobby" (which has no aggregate items), so this
+  // fallback never affects a talk that actually has data.
+  const startedAt = talk.startedAt ?? 0;
   const byBucket = new Map<number, TimelineBucket>();
   let ExclusiveStartKey: Record<string, unknown> | undefined;
 
@@ -305,7 +349,7 @@ export async function queryTimeline(
       if (!bucket) {
         bucket = {
           bucketIndex,
-          t: talk.startedAt + bucketIndex * talk.bucketMs,
+          t: startedAt + bucketIndex * talk.bucketMs,
           counts: emptyCounts(),
           total: 0,
         };

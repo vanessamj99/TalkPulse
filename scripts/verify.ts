@@ -17,6 +17,7 @@ config({ path: ".env.local" }); // vercel env pull writes here (incl. VERCEL_OID
 config({ path: ".env" }); // fallback; does not override already-set vars
 import {
   createTalk,
+  startTalk,
   resolveJoinCode,
   recordReaction,
   queryTimeline,
@@ -32,12 +33,23 @@ function assert(cond: unknown, msg: string) {
 
 async function main() {
   console.log("→ Creating talk (small bucketMs for visible resolution)…");
-  const talk = await createTalk({
+  const created = await createTalk({
     title: "Verify: DynamoDB core loop",
     speaker: "TalkPulse CI",
     bucketMs: 2000,
   });
-  console.log(`  talkId=${talk.talkId} joinCode=${talk.joinCode}`);
+  console.log(`  talkId=${created.talkId} joinCode=${created.joinCode}`);
+  assert(created.status === "lobby", "new talk opens in 'lobby'");
+  assert(created.startedAt === undefined, "lobby talk has no startedAt yet");
+
+  console.log("→ Starting talk (lobby -> live, stamps startedAt)…");
+  const talk = (await startTalk(created.talkId))!;
+  assert(talk?.status === "live", "talk status is 'live' after start");
+  assert(typeof talk.startedAt === "number", "startedAt is set after start");
+
+  console.log("→ startTalk is idempotent (re-press must not reset startedAt)…");
+  const restarted = await startTalk(created.talkId);
+  assert(restarted?.startedAt === talk.startedAt, "re-start keeps the same startedAt");
 
   console.log("→ Resolving join code via JOIN# mapping item…");
   const resolved = await resolveJoinCode(talk.joinCode);
@@ -50,7 +62,7 @@ async function main() {
   const N = 50;
   for (let i = 0; i < N; i++) {
     const type = REACTION_TYPES[i % REACTION_TYPES.length];
-    const bucketIndex = computeBucketIndex(talk.startedAt, talk.bucketMs);
+    const bucketIndex = computeBucketIndex(talk.startedAt!, talk.bucketMs);
     await recordReaction({ talkId: talk.talkId, type, bucketIndex });
     fired[type]++;
   }
@@ -73,7 +85,7 @@ async function main() {
   assert(grand === N, `grand total (${grand}) == ${N}`);
 
   console.log("→ Windowed timeline query (recent bucket only)…");
-  const nowBucket = computeBucketIndex(talk.startedAt, talk.bucketMs);
+  const nowBucket = computeBucketIndex(talk.startedAt!, talk.bucketMs);
   const windowed = await queryTimeline(talk, {
     fromBucket: Math.max(0, nowBucket - 1),
     toBucket: nowBucket,

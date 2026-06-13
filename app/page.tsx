@@ -138,14 +138,19 @@ export default function CreateTalkPage() {
         </section>
       ) : (
         <section className="card p-6 text-center sm:p-8">
-          <div className="inline-flex items-center gap-2 rounded-full bg-agree/15 px-3 py-1 text-sm font-medium text-agree">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-agree" />
-            Live now
+          <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-sm font-medium text-muted">
+            <span className="h-2 w-2 rounded-full bg-muted" />
+            Ready to start
           </div>
           <h2 className="mt-4 text-2xl font-bold">{talk.title}</h2>
           {talk.speaker && (
             <p className="text-sm text-muted">by {talk.speaker}</p>
           )}
+          <p className="mt-2 text-xs text-muted">
+            Share the code now — open the presenter view and press{" "}
+            <span className="font-semibold text-white">Start talk</span> when
+            you begin. The timeline zeroes at that moment.
+          </p>
 
           <div className="mx-auto mt-6 w-fit rounded-2xl bg-white p-4">
             <QRCodeSVG value={joinUrl} size={188} />
