@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "TalkPulse — the emotional EKG of a talk",
+  title: "TalkPulse - the emotional EKG of a talk",
   description:
     "Live audience-engagement timeline & heatmap for conference talks. Powered by Amazon DynamoDB.",
 };

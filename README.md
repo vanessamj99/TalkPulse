@@ -1,4 +1,4 @@
-# 💓 TalkPulse — the emotional EKG of a talk
+# 💓 TalkPulse - the emotional EKG of a talk
 
 **Live audience-engagement timeline + heatmap for conference talks, built on a single Amazon DynamoDB table.**
 
