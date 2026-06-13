@@ -169,7 +169,7 @@ export default function CreateTalkPage() {
             <Link href={`/present/${talk.talkId}`} className="btn-primary">
               Open presenter view →
             </Link>
-            <Link href={`/t/${talk.joinCode}`} className="btn-ghost">
+            <Link href={`/t/${talk.joinCode}?preview=1`} className="btn-ghost">
               Preview audience pad
             </Link>
           </div>

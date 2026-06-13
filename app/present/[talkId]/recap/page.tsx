@@ -76,7 +76,7 @@ export default function RecapPage({
             💓
           </div>
           <div>
-            <h1 className="text-lg font-bold">Talk recap - the EKG</h1>
+            <h1 className="text-lg font-bold">Talk recap: the EKG</h1>
             <p className="text-xs text-muted">
               intensity heatmap across the whole talk
             </p>

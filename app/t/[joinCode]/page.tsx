@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { REACTION_TYPES, REACTION_META, ReactionType } from "@/lib/config";
 
 type TalkStatus = "lobby" | "live" | "ended";
@@ -32,7 +33,16 @@ export default function AudiencePad({
   const [error, setError] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [floaters, setFloaters] = useState<Floater[]>([]);
+  const [isPreview, setIsPreview] = useState(false);
   const floaterId = useRef(0);
+
+  // When the speaker opens this from their own QR screen we tag the URL with
+  // ?preview=1, so we can offer a way back to the QR (hidden from real audience).
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setIsPreview(new URLSearchParams(window.location.search).has("preview"));
+    }
+  }, []);
 
   // Resolve the join code, then keep polling its status so the pad flips from
   // "waiting" -> live -> ended on its own. Polling stops once ended.
@@ -129,6 +139,7 @@ export default function AudiencePad({
   if (talk.status === "ended") {
     return (
       <Centered>
+        {isPreview && <BackToQR talkId={talk.talkId} />}
         <div className="card p-8 text-center">
           <div className="text-4xl">🎬</div>
           <h1 className="mt-3 text-xl font-bold">{talk.title}</h1>
@@ -144,6 +155,7 @@ export default function AudiencePad({
 
   return (
     <main className="relative flex min-h-screen flex-col overflow-hidden px-4 pb-6 pt-5">
+      {isPreview && <BackToQR talkId={talk.talkId} />}
       {/* Floating reaction emojis */}
       <div className="pointer-events-none absolute inset-0 z-20">
         {floaters.map((f) => (
@@ -230,5 +242,17 @@ export default function AudiencePad({
 function Centered({ children }: { children: React.ReactNode }) {
   return (
     <main className="grid min-h-screen place-items-center px-6">{children}</main>
+  );
+}
+
+/** Speaker-only shortcut back to the session's QR (presenter view). */
+function BackToQR({ talkId }: { talkId: string }) {
+  return (
+    <Link
+      href={`/present/${talkId}`}
+      className="fixed left-4 top-4 z-30 rounded-full border border-white/15 bg-black/40 px-3.5 py-1.5 text-sm font-medium text-muted backdrop-blur hover:bg-white/10 hover:text-white"
+    >
+      ← Back to QR code
+    </Link>
   );
 }
