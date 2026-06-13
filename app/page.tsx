@@ -110,7 +110,7 @@ export default function CreateTalkPage() {
                 ))}
               </div>
               <p className="mt-1.5 text-xs text-muted">
-                Smaller buckets give the live chart faster resolution — great for demos.
+                Smaller buckets give the live chart faster resolution. Great for demos.
               </p>
             </div>
 
@@ -177,7 +177,7 @@ export default function CreateTalkPage() {
       )}
 
       <footer className="mt-auto pt-10 text-center text-xs text-muted">
-        Single-table on Amazon DynamoDB · on-demand · write-sharded counters
+        Single-table on Amazon DynamoDB · on-demand · write sharded counters
       </footer>
     </main>
   );

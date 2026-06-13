@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { toPng } from "html-to-image";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Area,
@@ -65,8 +66,11 @@ export default function PresenterView({
   const [starting, setStarting] = useState(false);
   const [ending, setEnding] = useState(false);
   const [demo, setDemo] = useState(false);
+  const [showShare, setShowShare] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [clockNow, setClockNow] = useState(() => Date.now());
   const demoTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const captureRef = useRef<HTMLDivElement>(null);
 
   // One-time meta fetch — gives us title/speaker/status/joinCode/bucketMs.
   useEffect(() => {
@@ -191,6 +195,27 @@ export default function PresenterView({
     }
   }
 
+  async function saveImage() {
+    if (!captureRef.current) return;
+    setSaving(true);
+    try {
+      const url = await toPng(captureRef.current, {
+        pixelRatio: 2,
+        backgroundColor: "#0a0a0f",
+      });
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `talkpulse-arc-${talkId}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (err) {
+      console.error("save image failed", err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const chart = useMemo(() => toChartRows(data), [data]);
   const stats = useMemo(() => computeStats(data), [data]);
 
@@ -263,7 +288,7 @@ export default function PresenterView({
         </section>
 
         <footer className="mt-auto pt-10 text-center text-xs text-muted">
-          Single-table on Amazon DynamoDB · write-sharded counters
+          Single-table on Amazon DynamoDB · write sharded counters
         </footer>
       </main>
     );
@@ -316,6 +341,21 @@ export default function PresenterView({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            onClick={saveImage}
+            disabled={saving}
+            className="btn border border-white/15 px-3 text-sm text-muted hover:bg-white/5 hover:text-white"
+            title="Save the engagement arc + readouts as an image"
+          >
+            {saving ? "Saving…" : "⬇ Save image"}
+          </button>
+          <button
+            onClick={() => setShowShare(true)}
+            className="btn border border-white/15 px-3 text-sm text-muted hover:bg-white/5 hover:text-white"
+            title="Show the join QR / code for this session"
+          >
+            <span aria-hidden>▦</span> Join QR
+          </button>
           {!ended && (
             <button
               onClick={demo ? stopDemo : startDemo}
@@ -347,6 +387,8 @@ export default function PresenterView({
         </div>
       </header>
 
+      {/* Captured region for "Save image": readouts + engagement arc. */}
+      <div ref={captureRef} className="rounded-2xl">
       {/* ── Readouts ───────────────────────────────────────────────────── */}
       <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <StatCard
@@ -453,6 +495,11 @@ export default function PresenterView({
           )}
         </div>
       </section>
+      </div>
+
+      {showShare && (
+        <ShareOverlay joinCode={meta.joinCode} onClose={() => setShowShare(false)} />
+      )}
     </main>
   );
 }
@@ -571,6 +618,70 @@ function StatCard({
         className="pointer-events-none absolute -right-8 -top-8 h-24 w-24 rounded-full blur-2xl"
         style={{ background: `${accent}26` }}
       />
+    </div>
+  );
+}
+
+/**
+ * Share overlay — pulls up the CURRENT session's join QR + code on demand, so a
+ * speaker can let latecomers join mid-talk without navigating back to create a
+ * new talk. The code/QR come from the existing meta (never regenerated).
+ */
+function ShareOverlay({
+  joinCode,
+  onClose,
+}: {
+  joinCode: string;
+  onClose: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const joinUrl = `${origin}/t/${joinCode}`;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(joinUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard unavailable */
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="card w-full max-w-sm p-6 text-center"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-muted">
+            Join this talk
+          </h3>
+          <button
+            onClick={onClose}
+            className="text-muted hover:text-white"
+            aria-label="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="mx-auto mt-5 w-fit rounded-2xl bg-white p-4">
+          <QRCodeSVG value={joinUrl} size={208} />
+        </div>
+
+        <p className="mt-5 label">Join code</p>
+        <p className="text-4xl font-black tracking-[0.3em]">{joinCode}</p>
+
+        <button onClick={copy} className="btn-ghost mt-5 w-full">
+          {copied ? "✓ Link copied" : "Copy join link"}
+        </button>
+        <p className="mt-2 break-all text-xs text-muted">{joinUrl}</p>
+      </div>
     </div>
   );
 }

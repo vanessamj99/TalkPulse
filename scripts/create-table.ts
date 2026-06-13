@@ -42,7 +42,7 @@ async function main() {
   const c = client();
   const desc = await c.send(new DescribeTableCommand({ TableName: TABLE }));
   const t = desc.Table;
-  console.log(`✓ Table exists — status: ${t?.TableStatus}`);
+  console.log(`✓ Table exists, status: ${t?.TableStatus}`);
   console.log(
     `  billing: ${t?.BillingModeSummary?.BillingMode ?? "(provisioned)"}`
   );

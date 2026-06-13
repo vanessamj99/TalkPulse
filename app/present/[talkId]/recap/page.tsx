@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { toPng } from "html-to-image";
 import {
   REACTION_TYPES,
   REACTION_META,
@@ -33,6 +34,8 @@ export default function RecapPage({
   const { talkId } = params;
   const [data, setData] = useState<TimelineResp | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const captureRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -48,6 +51,23 @@ export default function RecapPage({
 
   const model = useMemo(() => buildModel(data), [data]);
 
+  async function saveImage() {
+    if (!captureRef.current) return;
+    setSaving(true);
+    try {
+      const url = await toPng(captureRef.current, {
+        pixelRatio: 2,
+        backgroundColor: "#0a0a0f",
+      });
+      download(url, `talkpulse-recap-${talkId}.png`);
+    } catch (err) {
+      console.error("save image failed", err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+
   return (
     <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
@@ -62,9 +82,20 @@ export default function RecapPage({
             </p>
           </div>
         </div>
-        <Link href={`/present/${talkId}`} className="btn-ghost">
-          ← Presenter
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {model && model.buckets.length > 0 && (
+            <button
+              onClick={saveImage}
+              disabled={saving}
+              className="btn border border-white/15 px-3 text-sm text-muted hover:bg-white/5 hover:text-white"
+            >
+              {saving ? "Saving…" : "⬇ Save image"}
+            </button>
+          )}
+          <Link href={`/present/${talkId}`} className="btn-ghost">
+            ← Presenter
+          </Link>
+        </div>
       </header>
 
       {loading ? (
@@ -77,7 +108,7 @@ export default function RecapPage({
           </p>
         </div>
       ) : (
-        <>
+        <div ref={captureRef} className="rounded-2xl">
           {/* Peak callouts */}
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             <PeakCard
@@ -169,13 +200,23 @@ export default function RecapPage({
           </section>
 
           <p className="mt-4 text-center text-xs text-muted">
-            Reconstructed from write-sharded atomic counters in a single
+            Reconstructed from write sharded atomic counters in a single
             DynamoDB table.
           </p>
-        </>
+        </div>
       )}
     </main>
   );
+}
+
+/** Trigger a browser download for a data/object URL. */
+function download(url: string, filename: string) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 // ── model building ───────────────────────────────────────────────────────────

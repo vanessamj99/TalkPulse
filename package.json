@@ -10,12 +10,14 @@
     "create-table": "tsx scripts/create-table.ts",
     "verify": "tsx scripts/verify.ts",
     "loadtest": "tsx scripts/loadtest.ts",
-    "simulate": "tsx scripts/simulate.ts"
+    "simulate": "tsx scripts/simulate.ts",
+    "inspect": "tsx scripts/inspect.ts"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.654.0",
     "@aws-sdk/lib-dynamodb": "^3.654.0",
     "@vercel/functions": "^3.7.1",
+    "html-to-image": "^1.11.13",
     "next": "^14.2.35",
     "qrcode.react": "^4.1.0",
     "react": "^18.3.1",

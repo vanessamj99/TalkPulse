@@ -175,7 +175,7 @@ export default function AudiencePad({
 
       <p className="mt-2 text-center text-xs text-muted">
         {live
-          ? "Tap how you feel — as often as you like"
+          ? "Tap how you feel as often as you like"
           : "Waiting for the talk to start…"}
       </p>
 
