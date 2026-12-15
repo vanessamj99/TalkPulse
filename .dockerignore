@@ -1,0 +1,13 @@
+node_modules
+.next
+.git
+.env
+.env.local
+.env*.local
+npm-debug.log*
+*.tsbuildinfo
+.vercel
+data
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

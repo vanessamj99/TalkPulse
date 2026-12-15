@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveJoinCode } from "@/lib/dynamo";
+import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -14,9 +14,9 @@ export async function GET(
   { params }: { params: { joinCode: string } }
 ) {
   try {
-    const talk = await resolveJoinCode(params.joinCode);
+    const talk = await getSessionRepository().resolveJoinCode(params.joinCode);
     if (!talk) {
-      return NextResponse.json({ error: "invalid join code" }, { status: 404 });
+      return NextResponse.json({ error: "That join code is not active" }, { status: 404 });
     }
     return NextResponse.json({
       talkId: talk.talkId,
@@ -29,6 +29,6 @@ export async function GET(
     });
   } catch (err) {
     console.error("resolve join failed", err);
-    return NextResponse.json({ error: "failed to resolve join code" }, { status: 500 });
+    return NextResponse.json({ error: "Could not open this room" }, { status: 500 });
   }
 }

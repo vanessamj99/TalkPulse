@@ -4,6 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
 import { REACTION_TYPES, REACTION_META } from "@/lib/config";
+import { PrivacyBadge } from "@/components/PrivacyBadge";
+import { TrustFooter } from "@/components/TrustFooter";
 
 interface CreatedTalk {
   talkId: string;
@@ -35,7 +37,7 @@ export default function CreateTalkPage() {
         body: JSON.stringify({ title, speaker, bucketMs }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to create talk");
+      if (!res.ok) throw new Error(data.error || "Failed to create room");
       setTalk(data.talk);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -52,36 +54,43 @@ export default function CreateTalkPage() {
         </div>
         <div>
           <h1 className="text-3xl font-bold leading-none">TalkPulse</h1>
-          <p className="mt-1.5 text-lg text-muted">the emotional EKG of a talk</p>
+          <p className="mt-1.5 text-sm font-medium uppercase tracking-wider text-muted">
+            Public infrastructure
+          </p>
         </div>
       </header>
 
-      <p className="mb-10 max-w-xl text-xl font-medium leading-snug text-white/90">
-        Know exactly where your talk landed and where you lost the room.
+      <h2 className="max-w-xl text-2xl font-semibold leading-snug text-white sm:text-3xl">
+        Open-source, zero-surveillance live consensus and dissent.
+      </h2>
+      <p className="mb-10 mt-3 max-w-xl text-lg leading-relaxed text-white/80">
+        Real-time feedback and Q&A for town halls, union meetings, classrooms,
+        and community assemblies—with no accounts, no tracking cookies, and no
+        vendor lock-in.
       </p>
 
       {!talk ? (
         <section className="card p-6 sm:p-8">
-          <h2 className="text-3xl font-bold">Start a talk</h2>
+          <h2 className="text-3xl font-bold">Start a live room</h2>
           <p className="mt-2 text-base text-muted">
-            Create a live session, share the code, and watch your engagement arc
-            form in real time.
+            Open a room for a town hall, union meeting, classroom, or community
+            assembly. Share a code. No one creates an account.
           </p>
 
           <p className="mt-5 text-base leading-relaxed text-muted">
-            <span className="font-semibold text-white">Create a session</span>
+            <span className="font-semibold text-white">Create a room</span>
             <span aria-hidden="true" className="px-1.5 text-muted">→</span>
-            your audience scans and taps reactions
+            participants join via code with zero accounts
             <span aria-hidden="true" className="px-1.5 text-muted">→</span>
-            watch your live engagement arc and post-talk heatmap
+            surface live consensus, confusion, and questions in real time
           </p>
 
           <form onSubmit={create} className="mt-6 space-y-5">
             <div>
-              <label className="label text-sm">Talk title</label>
+              <label className="label text-sm">Session or assembly topic</label>
               <input
                 className="input mt-1.5"
-                placeholder="Scaling DynamoDB to a billion taps"
+                placeholder="Tenant union: rent stabilization vote"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={140}
@@ -90,10 +99,10 @@ export default function CreateTalkPage() {
               />
             </div>
             <div>
-              <label className="label text-sm">Speaker (optional)</label>
+              <label className="label text-sm">Facilitator / Organizer (optional)</label>
               <input
                 className="input mt-1.5"
-                placeholder="Your name"
+                placeholder="Optional — not shown to identify participants"
                 value={speaker}
                 onChange={(e) => setSpeaker(e.target.value)}
                 maxLength={80}
@@ -132,6 +141,10 @@ export default function CreateTalkPage() {
               </p>
             )}
 
+            <div className="flex justify-center">
+              <PrivacyBadge />
+            </div>
+
             <button
               className="btn-primary w-full min-h-[2.75rem] text-base"
               disabled={loading}
@@ -159,11 +172,11 @@ export default function CreateTalkPage() {
           </div>
           <h2 className="mt-4 text-3xl font-bold">{talk.title}</h2>
           {talk.speaker && (
-            <p className="text-base text-muted">by {talk.speaker}</p>
+            <p className="text-base text-muted">Facilitated by {talk.speaker}</p>
           )}
           <p className="mt-3 text-sm text-muted">
-            Share the code and now open the presenter view and press{" "}
-            <span className="font-semibold text-white">Start talk</span> when
+            Share the code, open the facilitator view, and press{" "}
+            <span className="font-semibold text-white">Start the room</span> when
             you begin. The timeline zeroes at that moment.
           </p>
 
@@ -185,21 +198,22 @@ export default function CreateTalkPage() {
               href={`/present/${talk.talkId}`}
               className="btn-primary min-h-[2.75rem] text-base"
             >
-              Open presenter view →
+              Open facilitator view →
             </Link>
             <Link
               href={`/t/${talk.joinCode}?preview=1`}
               className="btn-ghost min-h-[2.75rem] text-base"
             >
-              Preview audience pad
+              Preview participant pad
             </Link>
+          </div>
+          <div className="mt-6 flex justify-center">
+            <PrivacyBadge />
           </div>
         </section>
       )}
 
-      <footer className="mt-auto pt-10 text-center text-sm text-muted">
-        Single-table on Amazon DynamoDB · on-demand · write sharded counters
-      </footer>
+      <TrustFooter />
     </main>
   );
 }

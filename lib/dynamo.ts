@@ -1,5 +1,10 @@
 /**
  * TalkPulse — DynamoDB single-table data layer.
+ *
+ * This module is the working engine behind `lib/storage` (SessionRepository).
+ * API routes call `getSessionRepository()`, which binds these functions when
+ * STORAGE_DRIVER=dynamodb. The default driver is SQLite. Do not change the key scheme or the
+ * atomic ADD / shard-sum path from the UI refactor — live rooms depend on it.
  * =============================================
  *
  * EVERYTHING lives in one pre-provisioned table (the Vercel AWS Databases

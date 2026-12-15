@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTalk } from "@/lib/dynamo";
+import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -10,13 +10,13 @@ export async function GET(
   { params }: { params: { talkId: string } }
 ) {
   try {
-    const talk = await getTalk(params.talkId);
+    const talk = await getSessionRepository().getTalk(params.talkId);
     if (!talk) {
-      return NextResponse.json({ error: "talk not found" }, { status: 404 });
+      return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
     return NextResponse.json({ talk });
   } catch (err) {
     console.error("get talk failed", err);
-    return NextResponse.json({ error: "failed to load talk" }, { status: 500 });
+    return NextResponse.json({ error: "Could not load the room" }, { status: 500 });
   }
 }

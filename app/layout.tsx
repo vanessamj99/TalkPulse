@@ -1,10 +1,37 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { SITE_DESCRIPTION, SITE_TITLE } from "@/lib/site";
+
+function metadataBaseUrl(): URL | undefined {
+  const raw = process.env.NEXT_PUBLIC_BASE_URL;
+  if (!raw) return undefined;
+  try {
+    return new URL(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+const metadataBase = metadataBaseUrl();
 
 export const metadata: Metadata = {
-  title: "TalkPulse - the emotional EKG of a talk",
-  description:
-    "Live audience-engagement timeline & heatmap for conference talks. Powered by Amazon DynamoDB.",
+  metadataBase,
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
+  applicationName: "TalkPulse",
+  openGraph: {
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+    type: "website",
+    siteName: "TalkPulse",
+    url: metadataBase,
+  },
+  twitter: {
+    card: "summary",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
+  },
+  robots: { index: true, follow: true },
 };
 
 export const viewport: Viewport = {

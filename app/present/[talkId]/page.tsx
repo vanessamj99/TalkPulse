@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toPng } from "html-to-image";
 import { QRCodeSVG } from "qrcode.react";
+import { PrivacyBadge } from "@/components/PrivacyBadge";
+import { TrustFooter } from "@/components/TrustFooter";
 import {
   Area,
   AreaChart,
@@ -223,7 +225,7 @@ export default function PresenterView({
   if (!meta || status === null) {
     return (
       <main className="grid min-h-screen place-items-center px-6">
-        <div className="animate-pulse text-muted">Loading talk…</div>
+        <div className="animate-pulse text-muted">Loading room…</div>
       </main>
     );
   }
@@ -243,7 +245,7 @@ export default function PresenterView({
             {meta.speaker ? (
               <p className="truncate text-sm text-muted">{meta.speaker}</p>
             ) : (
-              <p className="text-sm text-muted">the emotional EKG of a talk</p>
+              <p className="text-sm text-muted">Open-source civic feedback</p>
             )}
           </div>
         </header>
@@ -254,7 +256,7 @@ export default function PresenterView({
             In lobby
           </span>
           <p className="mt-4 text-sm text-muted">
-            Have your audience scan to join. The engagement timeline starts at
+            Have participants scan to join. No accounts. The timeline starts at
             <span className="font-semibold text-white"> 0:00</span> the moment
             you press Start.
           </p>
@@ -277,19 +279,20 @@ export default function PresenterView({
             disabled={starting}
             className="btn-primary mt-8 w-full py-4 text-base"
           >
-            {starting ? "Starting…" : "● Start talk"}
+            {starting ? "Starting…" : "● Start the room"}
           </button>
+          <div className="mt-4 flex justify-center">
+            <PrivacyBadge />
+          </div>
           <button
             onClick={startDemo}
             className="mt-2 w-full text-xs text-muted hover:text-white"
           >
-            or run Demo mode (auto-starts + simulates an audience)
+            or run Demo mode (auto-starts + simulates participants)
           </button>
         </section>
 
-        <footer className="mt-auto pt-10 text-center text-xs text-muted">
-          Single-table on Amazon DynamoDB · write sharded counters
-        </footer>
+        <TrustFooter className="text-xs" />
       </main>
     );
   }
@@ -332,7 +335,7 @@ export default function PresenterView({
               </span>
             </div>
             <h1 className="truncate text-lg font-bold leading-tight sm:text-xl">
-              {meta.title || "Live talk"}
+              {meta.title || "Live room"}
             </h1>
             {meta.speaker ? (
               <p className="truncate text-xs text-muted">{meta.speaker}</p>
@@ -381,7 +384,7 @@ export default function PresenterView({
               disabled={ending}
               className="btn border border-white/15 px-3 text-sm text-muted hover:border-lost/50 hover:text-lost"
             >
-              {ending ? "Ending…" : "End talk"}
+              {ending ? "Closing…" : "Close room"}
             </button>
           )}
         </div>
@@ -659,7 +662,7 @@ function ShareOverlay({
       >
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold uppercase tracking-wider text-muted">
-            Join this talk
+            Join this room
           </h3>
           <button
             onClick={onClose}

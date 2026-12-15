@@ -1,377 +1,136 @@
-# 💓 TalkPulse - the emotional EKG of a talk
+# TalkPulse
 
-**Live audience-engagement timeline + heatmap for conference talks, built on a single Amazon DynamoDB table.**
+**Open-source, zero-surveillance live consensus and dissent.**
 
-During a talk, the audience taps reactions on their phones. The speaker watches a real-time **engagement arc** form; after the talk, a **heatmap** ("the EKG") shows where the talk landed, lost people, or spiked.
+Real-time feedback and Q&A for town halls, union meetings, classrooms, and community assemblies. No accounts, no tracking cookies, and no vendor lock-in as the destination — the hosted demo still runs on Vercel and DynamoDB while the self-hosted database adapter is built. See [ROADMAP.md](ROADMAP.md).
 
-> Hackathon: **H0 — Vercel v0 + AWS Databases**. Target track: **Million-Scale Global App (Track 3)**.
-> Primary data store: **Amazon DynamoDB** (single-table). Deployed on **Vercel** (Next.js 14).
+Licensed under [Apache-2.0](LICENSE). Source: [github.com/vanessamj99/TalkPulse](https://github.com/vanessamj99/TalkPulse).
 
----
+## The problem
 
-## Why this is interesting for a database track
+Grassroots organizers, tenant unions, educators, and town halls need a way for a room to show agreement, confusion, and questions while a meeting is happening. The tools people reach for — Slido, Mentimeter, and the rest of the live-polling market — are priced for conferences and built to collect audiences: accounts, emails, cookies, and a vendor that holds the meeting afterward.
 
-Audience reactions are a **high-frequency, write-heavy, spiky** workload: a popular talk can produce thousands of taps per second, all landing on the *same talk*. A naive design (store every raw tap, scan to render a chart) creates hot partitions and expensive reads. TalkPulse is built around a DynamoDB data model that makes this workload cheap and horizontally scalable:
+A union meeting is not a keynote. A student who taps "confused" should not become a profile. A tenant who disagrees with a landlord's slide should not be identifiable from the software. TalkPulse is the public-infrastructure alternative: a join code, anonymous counters, and an app a community can run itself.
 
-- **Aggregate-on-write atomic counters** instead of raw-event storage.
-- **Write-sharding** to eliminate hot partitions on popular talks.
-- **On-demand billing** to absorb spikes with zero capacity planning.
-- **TTL** for zero-ops data cleanup.
-- A documented **DynamoDB Streams → Lambda roll-up** path for extreme scale.
+## What a room does
 
-The data layer is the centerpiece: see [`lib/dynamo.ts`](lib/dynamo.ts) — one clean, commented function per access pattern.
-
----
-
-## The single-table design
-
-Everything lives in **one** table (provisioned by the Vercel AWS Databases
-integration; its name and key-attribute names are injected via env):
-
-| Property | Value |
-| --- | --- |
-| Partition key | attr named by `DYNAMODB_TABLE_PARTITION_KEY` (S) — referred to as `<pk>` below |
-| Sort key | attr named by `DYNAMODB_TABLE_SORT_KEY` (S) — referred to as `<sk>` below |
-| TTL attribute | `ttl` (N, epoch seconds) |
-| Secondary index | **none** — join-code lookups use a single-table mapping item (see below) |
-| Billing | **PAY_PER_REQUEST** (on-demand) — auto-scales |
-| Auth | role-based **Vercel OIDC** (`AWS_ROLE_ARN`) — no static access keys |
-
-> The key **value** scheme (`TALK#<id>`, `META`, `AGG#…`, `JOIN#<code>`) is
-> ours; only the key **attribute names** come from env, so the same code works
-> whatever the integration named the keys.
-
-### Item shapes
-
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│ TalkPulse (single table)        <pk> / <sk> = env-named key attributes         │
-├───────────────────────┬───────────────────────────────┬──────────────────────┤
-│ <pk>                   │ <sk>                           │ attributes           │
-├───────────────────────┼───────────────────────────────┼──────────────────────┤
-│ TALK#<talkId>          │ META                           │ title, speaker,      │
-│                        │                                │ status, joinCode,    │
-│                        │                                │ startedAt, endedAt,  │
-│                        │                                │ bucketMs             │
-├───────────────────────┼───────────────────────────────┼──────────────────────┤
-│ JOIN#<joinCode>        │ JOIN                           │ talkId               │
-│   (join-code mapping — replaces a GSI; resolved with a single GetItem)        │
-├───────────────────────┼───────────────────────────────┼──────────────────────┤
-│ TALK#<talkId>          │ AGG#<bucket>#<TYPE>#<shard>    │ count (N), ttl (N)   │
-│                        │   bucket = floor((now-start)/  │                      │
-│                        │           bucketMs), 6-digit   │                      │
-│                        │   TYPE  ∈ {MINDBLOWN, AGREE,   │                      │
-│                        │           FIRE, CONFUSED,      │                      │
-│                        │           LOST, QUESTION}      │                      │
-│                        │   shard ∈ 0..9                 │                      │
-└───────────────────────┴───────────────────────────────┴──────────────────────┘
-```
-
-The **reaction aggregate bucket** is the heart of the design. `bucketIndex` is a
-talk-relative time bucket, zero-padded to 6 digits so the sort key sorts
-**lexically == chronologically** — which makes a time window a single tight
-`SK BETWEEN` range query (no scans, no filters).
-
-### Data flow
-
-```
-                 ┌──────────────┐   POST /api/talks            ┌──────────────────────────────┐
-   Speaker  ───▶ │  Create (/)  │ ───────────────────────────▶│ Put TALK#id/META +           │
-                 └──────────────┘   (2 writes, in parallel)    │ Put JOIN#code/JOIN {talkId}  │
-                        │ shows QR + join code                 └──────────────────────────────┘
-                        ▼
-                 ┌──────────────────────┐  GET /api/join/:code  ┌──────────────────────────┐
-  Audience  ───▶ │ Reaction pad         │ ─────────────────────▶│ GetItem JOIN#code/JOIN → │
-  (phones)       │ /t/[joinCode]        │                       │ talkId → GetItem META    │
-                 │  tap 🤯👍🔥😕😵🙋     │  POST /api/react       ┌──────────────────────────────────┐
-                 └──────────────────────┘ ─────────────────────▶│ UpdateItem ADD count  (random     │
-                        (fire-and-forget,  optimistic UI)        │ shard, ZERO reads on write path)  │
-                                                                 └──────────────────────────────────┘
-                 ┌──────────────────────┐  GET .../timeline?     ┌──────────────────────────────────┐
-  Speaker  ───▶  │ Presenter            │  window=180  (poll 1.5s)│ Query PK=TALK#id,                 │
-                 │ /present/[talkId]    │ ─────────────────────▶ │ SK BETWEEN AGG#lo..AGG#hi,        │
-                 │  live engagement arc │                        │ sum across shards → timeline      │
-                 └──────────────────────┘                        └──────────────────────────────────┘
-                        │ End talk (UpdateItem status=ended)
-                        ▼
-                 ┌──────────────────────┐  GET .../timeline      ┌──────────────────────────────────┐
-                 │ Recap heatmap        │  (full range)          │ Query begins_with(SK, AGG#),      │
-                 │ /present/.../recap   │ ─────────────────────▶ │ sum across shards → heatmap + EKG │
-                 └──────────────────────┘                        └──────────────────────────────────┘
-```
-
----
-
-## Access patterns (each = one function in `lib/dynamo.ts`)
-
-| # | Pattern | DynamoDB operation | Function |
-| --- | --- | --- | --- |
-| 1 | Create / read talk meta | `PutItem` (meta + join mapping) / `GetItem` on `<pk>=TALK#id, <sk>=META` | `createTalk` / `getTalk` |
-| 2 | Resolve join code → talk | `GetItem` on `<pk>=JOIN#<code>, <sk>=JOIN` → `talkId`, then `getTalk` | `resolveJoinCode` |
-| 3 | Record a reaction | `UpdateItem ADD count :1` on `<sk>=AGG#<bucket>#<type>#<randomShard>` | `recordReaction` |
-| 4 | Live timeline (recent window) | `Query <pk>=TALK#id, <sk> BETWEEN AGG#lo..AGG#hi#~`, sum shards | `queryTimeline({fromBucket,toBucket})` |
-| 5 | Post-talk heatmap (full range) | `Query <pk>=TALK#id, begins_with(<sk>, AGG#)`, sum shards | `queryTimeline()` |
-| 6 | End a talk | `UpdateItem SET status=ended` | `endTalk` |
-| 7 | Auto-expire old data | **TTL** on `ttl` (endedAt + 30 days) | (DynamoDB managed) |
-
----
-
-## Why this design wins on database craft
-
-**1. Aggregate-on-write with atomic counters.**
-Reactions are high-frequency events. Rather than storing every raw tap and
-scanning it later (expensive, hot reads, unbounded item counts), we increment a
-per-`(bucket, type)` counter with `UpdateItem ADD count :1`. This is an **atomic
-counter** — never a read-modify-write — so concurrent taps never lose updates and
-the write path needs **zero reads**. Reads stay cheap and bounded: rendering a
-chart touches at most `(#buckets × #types × #shards)` small items.
-
-**2. Write-sharding for hot partitions.**
-A popular talk would hammer one partition key (`TALK#<id>`) and one logical
-counter (`AGG#<bucket>#<type>`). We append a random `shard ∈ 0..9` suffix to the
-sort key so concurrent writes for the *same* bucket/type spread across
-`SHARD_COUNT` distinct items (and partitions), removing the hot-partition
-bottleneck. Reads sum across shards.
-**Tradeoff:** more shards = better write distribution but more items to sum on
-read. `SHARD_COUNT = 10` balances this for talk-scale traffic; it's a single
-constant in [`lib/config.ts`](lib/config.ts).
-
-**3. On-demand billing (PAY_PER_REQUEST).**
-A talk starting can take a workload from 0 → thousands of writes/sec in seconds.
-On-demand capacity absorbs that spike with no capacity planning, no throttling
-config, and no idle cost between talks — a core part of the million-scale story.
-
-**4. TTL for zero-ops cleanup.**
-Every aggregate item carries `ttl = endedAt + 30 days`. DynamoDB deletes expired
-items automatically at no cost, so the table never accumulates dead talk data.
-
-**5. Time-bucketing via a lexically-sortable sort key.**
-Zero-padded `bucketIndex` means a time range is a contiguous `<sk> BETWEEN`
-query. The live presenter only pulls the **recent window** (pattern 4); the
-recap pulls the **whole talk** (pattern 5) — both are single-partition
-`Query`s, never Scans.
-
-**6. Single-table join lookups (no secondary index needed).**
-The join code → talk lookup is served by a tiny mapping item
-(`<pk>=JOIN#<code>, <sk>=JOIN → talkId`) resolved with a single `GetItem`,
-rather than a GSI. This keeps the design to one table with **no index to
-provision or pay for**, and a point `GetItem` is cheaper and lower-latency than
-a GSI `Query`. `createTalk` writes the meta and mapping items together (two
-parallel `PutItem`s); the small write-amplification is well worth removing the
-index.
-
-### Production scale path (million-scale roadmap)
-
-At extreme scale, summing 10 shards per `(bucket, type)` on every poll still
-grows read fan-out. The production path:
-
-- A **DynamoDB Streams**-triggered **Lambda** rolls the sharded counters
-  (`AGG#<bucket>#<type>#<shard>`) into an **un-sharded total**
-  (`ROLL#<bucket>#<type>`) so live reads hit **one item per (bucket, type)**.
-- Real-time transport upgrades from polling to a **WebSocket/SSE** layer
-  (e.g. API Gateway WebSockets or Ably/Pusher) fed by the same stream.
-
-Polling + client-side shard summation is the **hackathon-appropriate** transport
-(reliable on Vercel serverless, no long-lived connections); the roll-up + socket
-layer is the documented next step, not required for the core experience.
-
-### Proven at load (not just claimed)
-
-`npm run loadtest` exercises the worst case — thousands of concurrent writes to a
-**single hot counter** (one time bucket, one reaction type) — against real
-DynamoDB, then reads the raw per-shard counts back. A representative run
-(5,000 writes, concurrency 64, from a single laptop):
-
-```
-WRITE PHASE
-  wrote        : 4998/5000
-  throughput   : ~1040 writes/sec     (client-bound; not a DynamoDB ceiling)
-  latency      : p50=18ms p95=302ms p99=638ms
-
-SHARD DISTRIBUTION (read back from DynamoDB)   bucket 0, FIRE, across 10 shards
-  shard 0..9 : 495 466 467 506 500 558 518 481 491 516
-  ideal/shard=499.8  min=466 max=558  spread(CV)=5.2%  ✓ evenly distributed
-  → without sharding these 4998 writes hit ONE item/partition; sharding makes it 10.
-
-READ PHASE (one Query sums all shards)
-  read latency : 13 ms
-  correctness  : ✓ summed(4998) == wrote(4998)
-```
-
-So the hot-counter writes spread evenly (~5% variance) across all shards, and a
-single bounded `Query` reconstructs the exact total in ~13ms. The ~1k/sec
-throughput is the single Node client's limit, not DynamoDB's — on-demand
-capacity scales the table far beyond this.
-
----
-
-## Real-time approach
-
-The presenter view **polls** access pattern #4 every 1.5s for the recent window
-and re-renders the arc. Audience taps are **fire-and-forget** writes with
-optimistic UI (the emoji floats up instantly; the count bumps locally before the
-network call resolves). Polling is deliberate: it's reliable on Vercel's
-serverless model and avoids long-lived-connection limits. Streams + a WebSocket
-layer is the production real-time path (see roadmap above).
-
----
-
-## App views
+1. A facilitator **creates a room** (topic, optional organizer name, time resolution).
+2. Participants **join with a code or QR**. There is no account.
+3. They tap reactions. The facilitator sees **live consensus, confusion, and questions**. Closing the room opens an aggregate recap.
 
 | Route | Who | What |
 | --- | --- | --- |
-| `/` | Speaker | Create a talk → get a join QR, 6-char code, and presenter link |
-| `/t/[joinCode]` | Audience | Mobile-first reaction pad, 6 big thumb-friendly buttons, anonymous |
-| `/present/[talkId]` | Speaker | Live engagement arc (stacked area), energy + friction readouts, **Demo mode**, **End talk** |
-| `/present/[talkId]/recap` | Speaker | Post-talk heatmap (the EKG) with auto-highlighted peak + friction moments |
+| `/` | Facilitator | Open a room, show the join QR |
+| `/t/[joinCode]` | Participant | Reaction pad. Stateless. No login |
+| `/present/[talkId]` | Facilitator | Live timeline. Start the room, close the room |
+| `/present/[talkId]/recap` | Facilitator | Aggregate heatmap for the session |
+| `/privacy` | Anyone | What is stored and what is not |
 
----
+Internal names still say `talk` and `speaker` because those are the stored fields. The interface calls them a room and a facilitator. Renaming the keys would break live sessions, so the schema stays.
 
-## Getting started
+## Architecture
 
-### 0. Prerequisites
-- Node 18+ and npm
-- A Vercel project with the **AWS Databases (DynamoDB)** integration connected
-  (role-based OIDC auth — no static access keys)
+The live path is aggregate-on-write counters, not a log of people.
 
-### 1. Install
-```bash
-npm install
+A tap does not insert a row with an identity. `POST /api/react` computes a time bucket from the room clock and issues one DynamoDB `UpdateItem ADD count` on a random shard. The write does its increment with no read-modify-write. Ten shards (`SHARD_COUNT` in `lib/config.ts`) spread a busy room across ten items so one popular moment does not pin a single counter. The facilitator view polls a short time window and **sums the shards**. A full-session recap is the same query without the window.
+
+That is why the chart can move in well under a second while the database still has nothing to join back to a participant. There is no secondary index: the join code is a mapping item (`JOIN#<code>` → room id) read with one `GetItem`.
+
+```
+Facilitator  →  POST /api/talks           →  room metadata + join-code item
+Participant  →  GET  /api/join/:code      →  topic, status, clock (no identity)
+Participant  →  POST /api/react           →  ADD count on a random shard
+Facilitator  →  GET  /api/talks/:id/timeline →  sum shards into the live chart
 ```
 
-### 2. Connect DynamoDB (credentials are env-only, never hardcoded)
+API routes call `getSessionRepository()` in [`lib/storage/`](lib/storage/index.ts). With no `STORAGE_DRIVER` set, that is a single-file SQLite database: same sharded counters, no AWS account. `STORAGE_DRIVER=dynamodb` binds [`lib/dynamo.ts`](lib/dynamo.ts) when a live AWS account and table exist. Postgres is not built yet and will not fall through to either store.
 
-This project uses the **Vercel AWS Databases integration** with **role-based
-OIDC auth** — there are no static access keys. The SDK assumes `AWS_ROLE_ARN`
-via `awsCredentialsProvider` from `@vercel/functions`, which works on Vercel and
-locally using a short-lived `VERCEL_OIDC_TOKEN`.
+Counters carry a 30-day TTL. Room metadata is not deleted on close yet. Both are called out in [PRIVACY.md](PRIVACY.md).
 
-1. In your Vercel project, connect the **AWS / DynamoDB** integration (this also
-   provisions the table and produces the storage-configuration screenshot
-   required for submission).
-2. Pull the env vars locally:
-   ```bash
-   vercel env pull .env.local
-   ```
-   This writes `AWS_REGION`, `AWS_ROLE_ARN`, `AWS_ACCOUNT_ID`,
-   `AWS_RESOURCE_ARN`, `DYNAMODB_TABLE_NAME`, `DYNAMODB_TABLE_PARTITION_KEY`,
-   `DYNAMODB_TABLE_SORT_KEY`, and a `VERCEL_OIDC_TOKEN`. See `.env.example`.
+Abuse control on the reaction route is an in-memory token bucket. It may see an IP and then forget it. It does not store that IP with the counts. The replacement is blind tokens ([ROADMAP.md](ROADMAP.md)).
 
-> The OIDC token is short-lived (~12h). If local AWS calls start returning auth
-> errors, re-run `vercel env pull .env.local` to refresh it (or use
-> `vercel dev`, which manages it for you — see step 5).
+## Privacy
 
-### 3. Verify the (pre-provisioned) table
+- No accounts.
+- No tracking cookies, no `localStorage` identity, no third-party analytics.
+- Next.js telemetry is disabled.
+- Participants are not rows. Reactions are counts.
+- The threat model — workers, students, and whistleblowers — is in [PRIVACY.md](PRIVACY.md). The same notice is on `/privacy`.
+
+## Quickstart
+
+Requirements: Node 22.13+ (for the built-in SQLite module) and npm.
+
+No env file is required. Rooms are stored in `data/talkpulse.sqlite`:
+
+```bash
+npm install
+npm run dev                   # http://localhost:3000
+```
+
+The DynamoDB engine is unchanged. Use it only when the AWS account and table are live: set `STORAGE_DRIVER=dynamodb` and fill in the table variables in [`.env.example`](.env.example). There are no static AWS access keys in the repo.
+
+These commands talk to DynamoDB. Skip them for a normal SQLite room.
+
+Check the table description (the integration creates the table; this script does not):
+
 ```bash
 npm run create-table
 ```
-The table is created by the integration, so this is **describe-only** (the OIDC
-role typically can't create tables). It prints the table's key schema, billing
-mode, and TTL status, and warns if your env key-attribute names don't match the
-real schema.
 
-### 4. Prove the core loop against real DynamoDB
+Prove the counter loop against the real table — create a room, join it, write reactions, and assert the shard sums match:
+
 ```bash
 npm run verify
 ```
-Creates a talk, resolves its join code via the mapping item, fires 50 reactions
-across random shards, queries the timeline, and **asserts the shard-summed
-totals match what was fired** — proving the data layer before any UI. (Needs a
-fresh `VERCEL_OIDC_TOKEN` in `.env.local`.)
 
-### 5. Run the app
+A facilitator can also press **Demo mode** on the live view. That drives the same write path on a shortened clock so a room fills in about a minute. The CLI does the same:
 
-Use **`vercel dev`** for the smoothest local OIDC experience — it injects and
-refreshes the `VERCEL_OIDC_TOKEN` automatically:
-```bash
-vercel dev
-# open http://localhost:3000
-```
-Plain `npm run dev` also works **as long as `.env.local` has a current
-`VERCEL_OIDC_TOKEN`** (Next.js loads `.env.local` automatically); just re-pull
-when the token expires:
-```bash
-npm run dev
-```
-
-### 6. Drive a demo arc
-Either click **Demo mode** on the presenter view, or run the CLI simulator:
 ```bash
 npm run simulate -- <talkId> --duration 75 --intensity 1.2
-# or against a deployed instance, through the API:
-npm run simulate -- <talkId> --url https://your-app.vercel.app
 ```
-The simulator follows a scripted curve (early ramp → 🤯 spike at the "key
-moment" → 😕/😵 dip during a "hard section" → 🔥 finale) on an **accelerated
-clock** so a full arc forms in ~75s — perfect for a sub-3-minute submission
-video. Use a small `bucketMs` (2–5s) for demos so the chart gains resolution
-quickly; larger buckets (e.g. 10s) are appropriate for real talks.
 
----
+## Self-hosting the web app today
 
-## Deploy to Vercel
+Docker runs the app on SQLite. No AWS account and no `.env` file are required.
+
 ```bash
-vercel            # link/deploy
-vercel --prod
-```
-The AWS Databases integration supplies all env vars (`AWS_ROLE_ARN`,
-`DYNAMODB_TABLE_NAME`, key-attribute names, …) and the OIDC token to the
-deployment automatically — nothing to configure by hand.
-
----
-
-## Project structure
-```
-lib/
-  dynamo.ts          ← THE CENTERPIECE: single-table data layer, one fn per access pattern
-  config.ts          ← reaction types, SHARD_COUNT, bucket math, id/code generators
-  sim.ts             ← shared scripted demo curve (Demo mode + CLI simulator)
-scripts/
-  create-table.ts    ← describe-only check of the pre-provisioned table
-  verify.ts          ← end-to-end core-loop proof against real DynamoDB
-  loadtest.ts        ← concurrency + write-sharding proof (throughput, even shards, bounded reads)
-  simulate.ts        ← demo reaction simulator (accelerated clock)
-app/
-  page.tsx                         ← create talk (/)
-  t/[joinCode]/page.tsx            ← audience reaction pad
-  present/[talkId]/page.tsx        ← presenter live arc
-  present/[talkId]/recap/page.tsx  ← post-talk heatmap (EKG)
-  api/
-    talks/route.ts                 ← create talk
-    talks/[talkId]/route.ts        ← read meta
-    talks/[talkId]/end/route.ts    ← end talk
-    talks/[talkId]/timeline/route.ts ← timeline (windowed live + full recap)
-    join/[joinCode]/route.ts       ← resolve join code (JOIN# mapping item)
-    react/route.ts                 ← record reaction (atomic ADD)
+docker compose up --build
 ```
 
-## Tech stack
-Next.js 14 (App Router) · TypeScript · Tailwind CSS · Recharts · qrcode.react ·
-`@aws-sdk/client-dynamodb` + `@aws-sdk/lib-dynamodb` (DocumentClient) ·
-`@vercel/functions` (OIDC role assumption) · Vercel.
+Open `http://localhost:3000`. The database file lives in the `talkpulse-data` volume (`/data/talkpulse.sqlite`). Set `STORAGE_DRIVER=dynamodb` and supply the table variables only after the AWS account is restored.
 
-## Abuse protection
+## 2027–2028 Fellowship Roadmap
 
-The anonymous `/api/react` endpoint has a best-effort **token-bucket rate
-limiter** per client IP (`lib/ratelimit.ts`), tunable via env:
+Detailed notes: [ROADMAP.md](ROADMAP.md).
+
+1. **Decouple from proprietary cloud lock-in.** Replace the AWS DynamoDB and Vercel dependency with a single-command self-hosted Docker deployment on SQLite or Postgres. SQLite is in place (`lib/storage/sqlite-adapter.ts`, `docker compose up`). Postgres and retiring the hosted Vercel deploy are the remaining work.
+2. **Ephemeral memory.** Wipe room metadata and counters when the session closes, instead of a 30-day counter TTL and metadata that lingers.
+3. **Cryptographic anti-censorship and anonymity.** Blind-token rate limiting, plus a signed Merkle-tree append-only audit log so a moderator cannot silently delete a submitted question once question text exists.
+
+## Project layout
 
 ```
-REACTION_RATE_BURST=80     # max burst per IP
-REACTION_RATE_PER_SEC=40   # sustained allowed rate per IP
+app/                     Next.js App Router — rooms, join pad, facilitator, /privacy
+lib/dynamo.ts            Write-sharded counter engine (do not fork the hot path casually)
+lib/storage/             SessionRepository + DynamoDB adapter + SQLite file adapter
+lib/ratelimit.ts         In-memory abuse guard (IPs are not persisted)
+components/              Privacy badge and public-infrastructure footer
+Dockerfile               Self-hosted web container
+PRIVACY.md               Threat model
+ROADMAP.md               Fellowship milestones
 ```
 
-These defaults let a human (or Demo mode) tap at tens/sec while throttling a
-spam loop down to the refill rate; `429`s are safe because audience writes are
-fire-and-forget with optimistic UI. **Tradeoff:** the bucket state is
-per-lambda-instance (in memory), so it's a first line of defense, not a global
-guarantee. The production path is a distributed limiter (Upstash Redis or a
-DynamoDB atomic-counter bucket keyed by IP+window) so limits hold across all
-serverless instances.
+## Scripts
 
-## Guardrails honored
-- AWS auth is **role-based OIDC** (`AWS_ROLE_ARN` via `@vercel/functions`) — no static keys, no hardcoded secrets.
-- Every reaction write is an atomic `ADD` — **no read-modify-write counters**.
-- Write-sharding is **load-tested**, not just asserted (`npm run loadtest`).
-- Anonymous reaction endpoint is rate-limited (best-effort) against spam.
-- Audience pad is mobile-first; audience is anonymous (no accounts/auth).
-- `lib/dynamo.ts` is kept clean and commented — deliberate data modeling first.
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Local app |
+| `npm run build` | Production build (telemetry off) |
+| `npm run verify` | End-to-end counter proof on DynamoDB |
+| `npm run loadtest` | Concurrent writes against one hot bucket; checks shard spread |
+| `npm run simulate -- <talkId>` | Scripted demo reactions |
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).

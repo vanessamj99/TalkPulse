@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTalk, queryTimeline } from "@/lib/dynamo";
+import { getSessionRepository } from "@/lib/storage";
 import { computeBucketIndex } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
@@ -17,9 +17,10 @@ export async function GET(
   { params }: { params: { talkId: string } }
 ) {
   try {
-    const talk = await getTalk(params.talkId);
+    const sessions = getSessionRepository();
+    const talk = await sessions.getTalk(params.talkId);
     if (!talk) {
-      return NextResponse.json({ error: "talk not found" }, { status: 404 });
+      return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
 
     const windowParam = req.nextUrl.searchParams.get("window");
@@ -39,7 +40,7 @@ export async function GET(
       opts = { fromBucket: Math.max(0, toBucket - span), toBucket };
     }
 
-    const buckets = hasStarted ? await queryTimeline(talk, opts) : [];
+    const buckets = hasStarted ? await sessions.queryTimeline(talk, opts) : [];
     return NextResponse.json({
       talk: {
         talkId: talk.talkId,

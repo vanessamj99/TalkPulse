@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getTalk, recordReaction } from "@/lib/dynamo";
+import { getSessionRepository } from "@/lib/storage";
 import { computeBucketIndex, isReactionType } from "@/lib/config";
 import { allow } from "@/lib/ratelimit";
 
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     const { talkId, type, startedAt, bucketMs } = body ?? {};
 
     if (typeof talkId !== "string" || !talkId) {
-      return NextResponse.json({ error: "talkId required" }, { status: 400 });
+      return NextResponse.json({ error: "room id required" }, { status: 400 });
     }
     if (!isReactionType(type)) {
       return NextResponse.json({ error: "invalid reaction type" }, { status: 400 });
@@ -56,19 +56,20 @@ export async function POST(req: NextRequest) {
     // This is a backstop (a lobby talk has no startedAt for the client to send,
     // and the audience pad disables tapping off-live) — the counter write below
     // is still the same pure atomic ADD with no read-modify-write.
-    const talk = await getTalk(talkId);
+    const sessions = getSessionRepository();
+    const talk = await sessions.getTalk(talkId);
     if (!talk) {
-      return NextResponse.json({ error: "talk not found" }, { status: 404 });
+      return NextResponse.json({ error: "Room not found" }, { status: 404 });
     }
     if (talk.status !== "live") {
       return NextResponse.json(
-        { error: `talk is ${talk.status}, not live` },
+        { error: `Room is ${talk.status}, not live` },
         { status: 409 }
       );
     }
 
     const bucketIndex = computeBucketIndex(startedAt, bucketMs);
-    const res = await recordReaction({ talkId, type, bucketIndex });
+    const res = await sessions.recordReaction({ talkId, type, bucketIndex });
     return NextResponse.json({ ok: true, ...res });
   } catch (err) {
     console.error("record reaction failed", err);

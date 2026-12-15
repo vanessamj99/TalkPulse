@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { REACTION_TYPES, REACTION_META, ReactionType } from "@/lib/config";
+import { PrivacyBadge } from "@/components/PrivacyBadge";
 
 type TalkStatus = "lobby" | "live" | "ended";
 
@@ -121,8 +122,11 @@ export default function AudiencePad({
           <h1 className="mt-3 text-xl font-bold">{error}</h1>
           <p className="mt-1 text-sm text-muted">
             Double-check the code <span className="font-mono">{code}</span> with
-            your speaker.
+            the facilitator.
           </p>
+          <div className="mt-4 flex justify-center">
+            <PrivacyBadge />
+          </div>
         </div>
       </Centered>
     );
@@ -144,8 +148,11 @@ export default function AudiencePad({
           <div className="text-4xl">🎬</div>
           <h1 className="mt-3 text-xl font-bold">{talk.title}</h1>
           <p className="mt-1 text-sm text-muted">
-            This talk has ended. Thanks for the energy!
+            This room has closed. Thanks for taking part.
           </p>
+          <div className="mt-4 flex justify-center">
+            <PrivacyBadge />
+          </div>
         </div>
       </Centered>
     );
@@ -185,17 +192,21 @@ export default function AudiencePad({
         {talk.speaker && <p className="text-sm text-muted">{talk.speaker}</p>}
       </header>
 
+      <div className="mt-3 flex justify-center">
+        <PrivacyBadge />
+      </div>
+
       <p className="mt-2 text-center text-xs text-muted">
         {live
-          ? "Tap how you feel as often as you like"
-          : "Waiting for the talk to start…"}
+          ? "Tap to show consensus, confusion, or a question. No account, no name."
+          : "Waiting for the room to open…"}
       </p>
 
       <div className="relative mt-4 grid flex-1 grid-cols-2 gap-3">
         {!live && (
           <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
             <div className="rounded-full bg-black/55 px-4 py-2 text-sm font-medium text-white backdrop-blur-sm">
-              ⏳ Reactions open when the speaker starts
+              ⏳ Reactions open when the facilitator starts the room
             </div>
           </div>
         )}
@@ -230,9 +241,17 @@ export default function AudiencePad({
 
       <footer className="mt-4 text-center text-xs text-muted">
         {total > 0 ? (
-          <>You’ve sent <span className="font-bold text-white">{total}</span> reactions</>
+          <>
+            You’ve sent <span className="font-bold text-white">{total}</span>{" "}
+            reactions · nothing here is tied to your name
+          </>
         ) : (
-          "Anonymous · no login · powered by DynamoDB"
+          <>
+            Anonymous participation ·{" "}
+            <Link href="/privacy" className="text-question hover:underline">
+              Privacy
+            </Link>
+          </>
         )}
       </footer>
     </main>

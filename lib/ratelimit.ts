@@ -6,11 +6,13 @@
  * Demo mode — bursts at tens/sec, which stays comfortably under the default
  * limits; a spam loop gets throttled down to the sustained refill rate.
  *
- * NOTE (documented tradeoff): this state lives in the lambda instance's memory,
- * so it's per-instance, not global. That's fine as a first line of defense for
- * the hackathon. The production path is a distributed limiter backed by a
- * shared store (e.g. Upstash Redis, or a DynamoDB atomic-counter bucket keyed
- * by IP+window) so limits hold across all serverless instances.
+ * The key may include a client IP. Buckets live only in this process and are
+ * deleted after about 60 seconds of idle. IPs are not written to DynamoDB,
+ * application logs, or cookies.
+ *
+ * Tradeoff: state is per server instance, not global. The 2027–2028 path
+ * replaces IP keys with blind-token rate limiting (see ROADMAP.md) so abuse
+ * control does not depend on network identity and still does not store it.
  */
 
 interface Bucket {

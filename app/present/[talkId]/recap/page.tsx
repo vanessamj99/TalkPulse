@@ -76,9 +76,9 @@ export default function RecapPage({
             💓
           </div>
           <div>
-            <h1 className="text-lg font-bold">Talk recap: the EKG</h1>
+            <h1 className="text-lg font-bold">Assembly recap</h1>
             <p className="text-xs text-muted">
-              intensity heatmap across the whole talk
+              consensus and friction across the whole session
             </p>
           </div>
         </div>
@@ -104,7 +104,7 @@ export default function RecapPage({
         <div className="card mt-6 p-10 text-center">
           <div className="text-4xl">🤷</div>
           <p className="mt-2 text-muted">
-            No reactions were recorded for this talk.
+            No reactions were recorded for this session.
           </p>
         </div>
       ) : (
@@ -193,15 +193,17 @@ export default function RecapPage({
                   </div>
                 </div>
                 <div className="mt-1 pl-11 text-[10px] text-muted">
-                  seconds into talk →
+                  seconds into the session →
                 </div>
               </div>
             </div>
           </section>
 
           <p className="mt-4 text-center text-xs text-muted">
-            Reconstructed from write sharded atomic counters in a single
-            DynamoDB table.
+            Aggregate counts only — no participant identities.{" "}
+            <Link href="/privacy" className="text-question hover:underline">
+              Privacy
+            </Link>
           </p>
         </div>
       )}

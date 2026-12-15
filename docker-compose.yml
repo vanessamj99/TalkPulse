@@ -1,0 +1,23 @@
+# Self-host TalkPulse with no AWS account.
+#
+#   docker compose up --build
+#
+# Rooms are stored in a SQLite file on the talkpulse-data volume.
+# To use DynamoDB again after the AWS account is restored, set
+# STORAGE_DRIVER=dynamodb and pass the table variables from .env.example.
+
+services:
+  talkpulse:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      STORAGE_DRIVER: sqlite
+      SQLITE_PATH: /data/talkpulse.sqlite
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - talkpulse-data:/data
+    restart: unless-stopped
+
+volumes:
+  talkpulse-data:

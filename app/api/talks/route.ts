@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createTalk } from "@/lib/dynamo";
+import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
     if (!title.trim()) {
       return NextResponse.json({ error: "title is required" }, { status: 400 });
     }
-    const talk = await createTalk({
+    const talk = await getSessionRepository().createTalk({
       title,
       speaker: typeof body.speaker === "string" ? body.speaker : undefined,
       bucketMs:
@@ -21,6 +21,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ talk }, { status: 201 });
   } catch (err) {
     console.error("create talk failed", err);
-    return NextResponse.json({ error: "failed to create talk" }, { status: 500 });
+    return NextResponse.json({ error: "Could not create the room" }, { status: 500 });
   }
 }
