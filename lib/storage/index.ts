@@ -10,11 +10,15 @@
  */
 
 import { dynamoRepository } from "./dynamo-adapter";
+import { jsonFileRepository } from "./json-file";
 import { sqliteRepository } from "./sqlite-adapter";
 import type { SessionRepository } from "./types";
 
 export function getSessionRepository(): SessionRepository {
   const driver = (process.env.STORAGE_DRIVER || "sqlite").toLowerCase();
+  // Vercel can write only to /tmp and may not provide node:sqlite. The public
+  // site uses a JSON file there. A clone or Docker install keeps SQLite.
+  if (driver === "sqlite" && process.env.VERCEL) return jsonFileRepository;
   if (driver === "sqlite") return sqliteRepository;
   if (driver === "postgres") {
     throw new Error(
