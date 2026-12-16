@@ -4,6 +4,7 @@ import { computeBucketIndex } from "@/lib/config";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "iad1";
 
 /**
  * GET /api/talks/:talkId/timeline

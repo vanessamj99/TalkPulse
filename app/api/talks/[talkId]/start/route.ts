@@ -3,6 +3,7 @@ import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "iad1";
 
 // POST /api/talks/:talkId/start — lifecycle: lobby -> live (+ stamp startedAt).
 // Idempotent: re-pressing Start never resets startedAt (enforced in startTalk).

@@ -3,6 +3,7 @@ import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "iad1";
 
 /**
  * GET /api/join/:joinCode — Access pattern 2: resolve a join code to a talk

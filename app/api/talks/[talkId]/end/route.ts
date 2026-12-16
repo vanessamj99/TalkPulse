@@ -3,6 +3,7 @@ import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "iad1";
 
 // POST /api/talks/:talkId/end — Access pattern 6: end a talk (UpdateItem).
 export async function POST(

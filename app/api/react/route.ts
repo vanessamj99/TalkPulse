@@ -5,6 +5,7 @@ import { allow } from "@/lib/ratelimit";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "iad1";
 
 // Best-effort abuse guard. Defaults allow enthusiastic tapping + Demo mode
 // (bursts of tens/sec) while throttling scripted spam. Tunable via env.

@@ -35,10 +35,25 @@ interface SharedCache {
   set(key: string, value: unknown, options?: { ttl?: number }): Promise<void>;
 }
 
-function sharedCache(): SharedCache {
-  if (!process.env.RUNTIME_CACHE_ENDPOINT || !process.env.RUNTIME_CACHE_HEADERS) {
+const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
+
+/**
+ * Vercel injects the shared runtime cache on the request, not as env vars.
+ * Requiring RUNTIME_CACHE_ENDPOINT rejected every Go live on the public site.
+ * In-memory fallback is per server and is what made phones miss the room, so
+ * we refuse that path instead of pretending the write was shared.
+ */
+function cacheForRequest(): SharedCache {
+  const holder = (
+    globalThis as Record<symbol, { get?: () => { cache?: unknown } } | undefined>
+  )[REQUEST_CONTEXT];
+  const platformCache = holder?.get?.()?.cache;
+  const endpointReady = Boolean(
+    process.env.RUNTIME_CACHE_ENDPOINT && process.env.RUNTIME_CACHE_HEADERS
+  );
+  if (!platformCache && !endpointReady) {
     throw new Error(
-      "The public site has no shared room store. Run TalkPulse on one computer instead."
+      "This public host has no shared store for rooms. Run TalkPulse on one computer so everyone joins that same address."
     );
   }
   const cache = getCache({ namespace: "talkpulse" });
@@ -204,7 +219,10 @@ let vercelRepository: SessionRepository | null = null;
 
 export function getVercelCacheRepository(): SessionRepository {
   if (!vercelRepository) {
-    vercelRepository = createCacheRepository(sharedCache());
+    vercelRepository = createCacheRepository({
+      get: (key) => cacheForRequest().get(key),
+      set: (key, value, options) => cacheForRequest().set(key, value, options),
+    });
   }
   return vercelRepository;
 }

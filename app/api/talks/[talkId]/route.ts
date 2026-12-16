@@ -3,6 +3,7 @@ import { getSessionRepository } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const preferredRegion = "iad1";
 
 // GET /api/talks/:talkId — Access pattern 1: read talk meta (GetItem).
 export async function GET(
