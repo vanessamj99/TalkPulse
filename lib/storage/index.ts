@@ -10,15 +10,15 @@
  */
 
 import { dynamoRepository } from "./dynamo-adapter";
-import { jsonFileRepository } from "./json-file";
+import { getVercelCacheRepository } from "./vercel-cache";
 import { sqliteRepository } from "./sqlite-adapter";
 import type { SessionRepository } from "./types";
 
 export function getSessionRepository(): SessionRepository {
   const driver = (process.env.STORAGE_DRIVER || "sqlite").toLowerCase();
-  // Vercel can write only to /tmp and may not provide node:sqlite. The public
-  // site uses a JSON file there. A clone or Docker install keeps SQLite.
-  if (driver === "sqlite" && process.env.VERCEL) return jsonFileRepository;
+  // Vercel servers do not share /tmp. The public site uses the runtime cache
+  // so the facilitator view and a phone see the room created by Go live.
+  if (driver === "sqlite" && process.env.VERCEL) return getVercelCacheRepository();
   if (driver === "sqlite") return sqliteRepository;
   if (driver === "postgres") {
     throw new Error(

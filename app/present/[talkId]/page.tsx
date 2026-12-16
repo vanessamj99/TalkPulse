@@ -62,6 +62,7 @@ export default function PresenterView({
 }) {
   const router = useRouter();
   const { talkId } = params;
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [meta, setMeta] = useState<TalkMeta | null>(null);
   const [status, setStatus] = useState<TalkStatus | null>(null);
   const [data, setData] = useState<TimelineResp | null>(null);
@@ -75,19 +76,38 @@ export default function PresenterView({
   const captureRef = useRef<HTMLDivElement>(null);
 
   // One-time meta fetch — gives us title/speaker/status/joinCode/bucketMs.
+  // Retry briefly: the public host's shared store can lag a moment behind Go live.
   useEffect(() => {
     let active = true;
-    fetch(`/api/talks/${talkId}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && d?.talk) {
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout>;
+
+    const load = async () => {
+      try {
+        const r = await fetch(`/api/talks/${talkId}`, { cache: "no-store" });
+        const d = r.ok ? await r.json() : null;
+        if (!active) return;
+        if (d?.talk) {
           setMeta(d.talk as TalkMeta);
           setStatus((prev) => prev ?? (d.talk.status as TalkStatus));
+          return;
         }
-      })
-      .catch(() => {});
+      } catch {
+        /* try again */
+      }
+      if (!active) return;
+      attempts += 1;
+      if (attempts < 8) {
+        timer = setTimeout(load, 700);
+      } else {
+        setLoadError("This room is not on the server. Go back and create it again.");
+      }
+    };
+    load();
+
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [talkId]);
 
@@ -220,6 +240,14 @@ export default function PresenterView({
 
   const chart = useMemo(() => toChartRows(data), [data]);
   const stats = useMemo(() => computeStats(data), [data]);
+
+  if (loadError) {
+    return (
+      <main className="grid min-h-screen place-items-center px-6">
+        <p className="max-w-sm text-center text-muted">{loadError}</p>
+      </main>
+    );
+  }
 
   // Loading shell until we know the talk's status.
   if (!meta || status === null) {

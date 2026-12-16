@@ -51,15 +51,24 @@ export default function AudiencePad({
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
 
+    let misses = 0;
+
     const poll = async () => {
       try {
         const res = await fetch(`/api/join/${code}`, { cache: "no-store" });
         const d = await res.json();
         if (!active) return;
         if (!res.ok) {
+          misses += 1;
+          if (misses < 8) {
+            timer = setTimeout(poll, STATUS_POLL_MS);
+            return;
+          }
           setError(d.error || "Invalid join code");
           return;
         }
+        misses = 0;
+        setError(null);
         setTalk(d as ResolvedTalk);
         // Keep polling while not ended (catches lobby -> live and live -> ended).
         if (d.status !== "ended") {
